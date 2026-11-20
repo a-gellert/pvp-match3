@@ -821,7 +821,7 @@ function M.build(app, parent)
 		local ring = ui.glow(ui.box(st.root, "glow", fx, sy, st.face_size * 1.7, st.face_size * 1.7, is_pl and ui.GOLD or ui.RED))
 		gui.set_alpha(ring, 0)
 		local face = ui.box(st.root, is_pl and s.player.face or s.enemy.face, fx, sy, st.face_size, st.face_size)
-		st.faces[side] = { ring = ring, face = face, x = fx }
+		st.faces[side] = { ring = ring, face = face, x = fx, y = sy }
 		local bx = fx + dir * (st.face_size / 2 + 10 + bar_w / 2)
 		st.bars[side] = make_team_bar(side, bx, sy + 18, bar_w)
 		st.orbs[side] = { x = bx - dir * (bar_w / 2 - 10), y = sy - 26, dir = dir, step = 22, size = 18 }
@@ -2193,8 +2193,9 @@ show_damage_preview = function(r, c)
 	if pv.shield > 0 then
 		ui.text(st.dmg_fx, "+" .. pv.shield, st.bars.player.x + 90, st.bars.player.y - 26, 18, ui.BLUE)
 	end
-	if pv.lethal then
-		local skull = ui.icon(st.dmg_fx, "icon_skull", st.faces.enemy.x, st.faces.enemy.y + st.face_size * 0.78, 46)
+	if pv.lethal and st.faces.enemy then
+		local fy = st.faces.enemy.y or st.strip_y
+		local skull = ui.icon(st.dmg_fx, "icon_skull", st.faces.enemy.x, fy + st.face_size * 0.78, 46)
 		ui.pulse(skull, 1.16, 0.32)
 		local tag = ui.slice(st.dmg_fx, "btn_crimson", st.faces.enemy.x, st.strip_y + 52, 150, 34, ui.WHITE, 12)
 		ui.text(tag, i18n.t("LETHAL_TAG"), 0, 2, 18, ui.WHITE)
