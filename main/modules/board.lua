@@ -641,7 +641,7 @@ end
 local function apply_gravity_and_refill(b)
 	local falls = {}
 	local spawns = {}
-	local function spawn_gem(r, c)
+	local function spawn_gem(r, c, from_r)
 		local gem_color
 		if config.is_blast_mode() then
 			local neighbor_colors = {}
@@ -667,7 +667,7 @@ local function apply_gravity_and_refill(b)
 			gem.empowered = true
 		end
 		b.grid[r][c] = gem
-		spawns[#spawns + 1] = { r = r, c = c, color = gem.color, empowered = gem.empowered }
+		spawns[#spawns + 1] = { r = r, c = c, color = gem.color, empowered = gem.empowered, from_r = from_r }
 	end
 
 	for c = 1, N do
@@ -687,17 +687,21 @@ local function apply_gravity_and_refill(b)
 						b.grid[rr][c] = nil
 					end
 				end
-				local bottom = seg_end
-				for i = #gems, 1, -1 do
+				-- Gravity pulls toward row 1 (the bottom of the screen): the first gem of
+				-- the segment stays lowest, every gem above falls into the free cell below.
+				local bottom = seg_start
+				for i = 1, #gems do
 					local it = gems[i]
 					b.grid[bottom][c] = it.gem
 					if it.from ~= bottom then
 						falls[#falls + 1] = { from_r = it.from, to_r = bottom, c = c }
 					end
-					bottom = bottom - 1
+					bottom = bottom + 1
 				end
-				for rr = seg_start, bottom do
-					spawn_gem(rr, c)
+				-- Refill the emptied cells at the TOP of the segment, dropping in from just
+				-- above its upper barrier (so new gems enter from off-screen).
+				for rr = bottom, seg_end do
+					spawn_gem(rr, c, seg_end + (seg_end - rr + 1))
 				end
 				seg_start = r + 1
 			end

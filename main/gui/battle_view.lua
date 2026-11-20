@@ -1732,21 +1732,24 @@ local function anim_step(ev, step)
 			st.gems[f.from_r][f.c] = nil
 			if g then
 				local x, y = cell_pos(f.to_r, f.c)
+				local dist = math.abs(f.from_r - f.to_r)
+				local fall_d = dur(0.12 + 0.025 * dist)
 				gui.cancel_animations(g.node, "position")
-				gui.animate(g.node, "position", V3(x, y, 0), gui.EASING_INQUAD, dur(0.17))
-				if not g.stone and not huge then land_squash(g, dur(0.17)) end
+				gui.animate(g.node, "position", V3(x, y, 0), gui.EASING_INQUAD, fall_d)
+				if not g.stone and not huge then land_squash(g, fall_d) end
 			end
 			st.gems[f.to_r][f.c] = g
 		end
-		local per_col = {}
-		for _, sp in ipairs(step.spawns or {}) do per_col[sp.c] = (per_col[sp.c] or 0) + 1 end
 		for _, sp in ipairs(step.spawns or {}) do
-			local _, top_y = cell_pos(sp.r + per_col[sp.c], sp.c)
+			-- from_r comes from board.lua: the gem starts just above its segment and
+			-- falls down into the emptied top rows (never pops in at the bottom).
+			local _, top_y = cell_pos(sp.from_r or (N + 1), sp.c)
 			local g = make_gem(sp.r, sp.c, sp, top_y)
 			local x, y = cell_pos(sp.r, sp.c)
-			local delay = (sp.r - 1) * dur(0.012)
-			gui.animate(g.node, "position", V3(x, y, 0), gui.EASING_INQUAD, dur(0.19), delay)
-			if g and g.color and not huge then land_squash(g, delay + dur(0.19)) end
+			local from_r = sp.from_r or (N + 1)
+			local drop_d = dur(0.14 + 0.02 * math.max(1, from_r - sp.r))
+			gui.animate(g.node, "position", V3(x, y, 0), gui.EASING_INQUAD, drop_d)
+			if g and g.color and not huge then land_squash(g, drop_d) end
 			st.gems[sp.r][sp.c] = g
 		end
 	end)
