@@ -1741,15 +1741,20 @@ local function anim_step(ev, step)
 			st.gems[f.to_r][f.c] = g
 		end
 		for _, sp in ipairs(step.spawns or {}) do
-			-- from_r comes from board.lua: the gem starts just above its segment and
-			-- falls down into the emptied top rows (never pops in at the bottom).
-			local _, top_y = cell_pos(sp.from_r or (N + 1), sp.c)
-			local g = make_gem(sp.r, sp.c, sp, top_y)
-			local x, y = cell_pos(sp.r, sp.c)
-			local from_r = sp.from_r or (N + 1)
-			local drop_d = dur(0.14 + 0.02 * math.max(1, from_r - sp.r))
-			gui.animate(g.node, "position", V3(x, y, 0), gui.EASING_INQUAD, drop_d)
-			if g and g.color and not huge then land_squash(g, drop_d) end
+			local g
+			if sp.from_r then
+				-- Top segment: the gem starts above the board and drops in.
+				local _, top_y = cell_pos(sp.from_r, sp.c)
+				g = make_gem(sp.r, sp.c, sp, top_y)
+				local x, y = cell_pos(sp.r, sp.c)
+				local drop_d = dur(0.14 + 0.02 * math.max(1, sp.from_r - sp.r))
+				gui.animate(g.node, "position", V3(x, y, 0), gui.EASING_INQUAD, drop_d)
+				if g and g.color and not huge then land_squash(g, drop_d) end
+			else
+				-- Isolated segment (barrier above): materialise at the segment top.
+				g = make_gem(sp.r, sp.c, sp)
+				ui.pop(g.node, 0.35, 1, dur(0.2))
+			end
 			st.gems[sp.r][sp.c] = g
 		end
 	end)

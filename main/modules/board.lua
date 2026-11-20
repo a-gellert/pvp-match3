@@ -698,10 +698,15 @@ local function apply_gravity_and_refill(b)
 					end
 					bottom = bottom + 1
 				end
-				-- Refill the emptied cells at the TOP of the segment, dropping in from just
-				-- above its upper barrier (so new gems enter from off-screen).
+				-- Refill the emptied cells at the TOP of the segment. The top-most segment
+				-- drops new gems in from above the board; an isolated segment (below a hole,
+				-- stone or chain) materialises them at its own top edge so nothing ever
+				-- falls through a barrier.
+				local missing = seg_end - bottom + 1
 				for rr = bottom, seg_end do
-					spawn_gem(rr, c, seg_end + (seg_end - rr + 1))
+					-- A new gem for row `rr` starts exactly `missing` rows above its target:
+					-- the whole refill stack falls as one column, so gems never cross.
+					spawn_gem(rr, c, r > N and (rr + missing) or nil)
 				end
 				seg_start = r + 1
 			end

@@ -579,6 +579,45 @@ local function debug_setup(ds)
 		d.max_stage_unlocked = 1
 		d.gold, d.diamonds = 100, 30
 		app.start_campaign(1, true)
+	elseif ds == "stone" then
+		-- QA: a red cluster next to the 1-HP stone at (2,2) on stage 6. The next tap
+		-- breaks the stone and the whole column must collapse from above.
+		app.start_campaign(campaign.STAGES_PER_BIOME, true)
+		if app.session then
+			local b = app.session.board
+			for _, p in ipairs({ { 1, 1 }, { 1, 2 }, { 2, 1 }, { 1, 3 } }) do
+				b.grid[p[1]][p[2]] = { color = "red" }
+			end
+			b.grid[2][2] = { stone = true, hp = 1 }
+			app.rebuild()
+		end
+	elseif ds == "gravtest" then
+		-- QA assertion: clearing the middle of a column must keep the bottom gems,
+		-- drop the top survivors down and refill from above as one ordered stack.
+		local board_mod = require "main.modules.board"
+		local rng_mod = require "main.modules.rng"
+		local b = board_mod.new(rng_mod.new(12345), nil)
+		for r = 1, 7 do
+			for c = 1, 7 do b.grid[r][c] = { color = "blue" } end
+		end
+		local col = { "blue", "green", "red", "red", "red", "yellow", "purple" }
+		for r = 1, 7 do b.grid[r][1] = { color = col[r] } end
+		local steps = board_mod.resolve_tap(b, 4, 1)
+		local st1 = steps and steps[1] or {}
+		local falls, spawns, seen, sp_seen = {}, {}, {}, {}
+		for _, f in ipairs(st1.falls or {}) do
+			falls[#falls + 1] = f.from_r .. ">" .. f.to_r
+			seen[f.from_r .. ">" .. f.to_r] = true
+		end
+		for _, s in ipairs(st1.spawns or {}) do
+			spawns[#spawns + 1] = s.r .. "<" .. tostring(s.from_r)
+			sp_seen[s.r] = s.from_r
+		end
+		local ok = seen["6>3"] and seen["7>4"]
+			and sp_seen[5] == 8 and sp_seen[6] == 9 and sp_seen[7] == 10
+		print("[GRAVTEST] falls=" .. table.concat(falls, ",") .. " spawns=" .. table.concat(spawns, ",")
+			.. " => " .. (ok and "OK" or "FAIL"))
+		app.show_hub("home")
 	elseif ds == "pvp" then app.launch_pvp(campaign.pvp_opponent(d.prestige, 5, progress.player_power()))
 	elseif ds == "chest" then app.show_hub("home"); app.open_popup("chest", progress.roll_chest("royal", 77))
 	elseif ds == "win" then
