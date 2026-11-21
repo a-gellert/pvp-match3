@@ -730,11 +730,20 @@ function M.suggest_move(s)
 
 	if config.is_blast_mode() then
 		-- Onboarding: the first hint points at the deterministic starter cluster.
-		if s.tutorial and s.board.cfg and s.board.cfg.force_cluster then
+		-- Only while it is still a real same-colour cluster (i.e. before the first tap):
+		-- after a move the cells have refilled with other colours and must not be hinted.
+		if s.tutorial and s.tutorial_step == 1 and s.board.cfg and s.board.cfg.force_cluster then
 			local fc = s.board.cfg.force_cluster
-			local cells = {}
-			for _, p in ipairs(fc.cells or {}) do cells[#cells + 1] = { r = p[1], c = p[2] } end
-			if #cells >= 2 then
+			local cells, valid = {}, true
+			for _, p in ipairs(fc.cells or {}) do
+				local g = s.board.grid[p[1]] and s.board.grid[p[1]][p[2]]
+				if not (g and g.color == (fc.color or g.color)) then
+					valid = false
+					break
+				end
+				cells[#cells + 1] = { r = p[1], c = p[2] }
+			end
+			if valid and #cells >= 2 then
 				return {
 					r = cells[1].r, c = cells[1].c,
 					r1 = cells[1].r, c1 = cells[1].c,
