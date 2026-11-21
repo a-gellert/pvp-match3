@@ -252,7 +252,6 @@ local function chapter_bar(app, parent, cx, y, w, h)
 	ui.label(box, sub, tx, -12, 15, is_boss and ui.GOLD or ui.BONE, tw, { pivot = gui.PIVOT_W })
 
 	ui.button(box, function()
-		if not d.onboarding_done then return end
 		app.open_popup("stage", { id = stage_n })
 	end)
 end
@@ -312,10 +311,9 @@ local function build_home(app, parent, R)
 		local pw = pvp and math.min(116, w * 0.22) or 0
 		local main_w = w - (pvp and (pw + 10) or 0)
 		local main_x = cx - (pvp and (pw + 10) / 2 or 0)
-		local b = ui.btn(parent, stg.boss and "btn_crimson" or "btn_gold", main_x, y, main_w, 108,
+		ui.btn(parent, stg.boss and "btn_crimson" or "btn_gold", main_x, y, main_w, 108,
 			i18n.t("BATTLE"), 32, function() app.start_campaign(stage_n) end,
 			{ icon = stg.face, icon_size = 64, pulse = true })
-		if not d.onboarding_done then gui.set_enabled(b, false) end
 		if pvp then
 			local px = cx + w / 2 - pw / 2
 			local pbn = ui.btn(parent, "btn_purple", px, y, pw, 108, "", 16, function() app.start_pvp_search() end,

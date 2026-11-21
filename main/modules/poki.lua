@@ -15,6 +15,10 @@ local function trace(msg)
 	end
 end
 
+-- Interstitials are temporarily OFF (playtest / review builds): flip this to true to restore the
+-- "first break before battle 5, then at most once every 3 battles" schedule.
+M.INTERSTITIALS = false
+
 -- Commercial breaks start after the 4 onboarding battles and then at most once every 3 battles.
 -- Early retention matters more than a break on battle 4 (Poki rate-limits them on its side too).
 M.FIRST_BREAK_LEVEL = 5
@@ -80,6 +84,7 @@ end
 
 -- Should the battle that is about to start (1-based) show an interstitial?
 function M.break_due(level)
+	if not M.INTERSTITIALS then return false end
 	level = level or 1
 	if level < M.FIRST_BREAK_LEVEL then return false end
 	return (level - M.FIRST_BREAK_LEVEL) % (M.BREAK_EVERY or 1) == 0
