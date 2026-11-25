@@ -7,6 +7,9 @@ local URL = "main:/sounds#"
 -- Calling sound.set_group_gain on a missing group logs "Failed to set group gain (-13)".
 local SFX = hash("sfx")
 local MUSIC_GAIN = 0.55
+-- Battle music is OFF (playtest feedback): the hub track is silenced for the whole fight and fades
+-- back in on the next hub screen. Flip to true to restore the separate `music_battle` loop.
+local BATTLE_MUSIC = false
 
 local LAZY_FALLBACK = {
 	levelup = "star",
@@ -67,6 +70,10 @@ function M.load_deferred(base_url)
 	if deferred_started or not html5 then return end
 	deferred_started = true
 	local b = (base_url or ""):gsub("'", "")
+	-- music_battle is only fetched when battle music is enabled (see BATTLE_MUSIC above).
+	local lazy_names = BATTLE_MUSIC
+		and "'music','music_battle','chest','levelup','quest','upgrade','flip','turn','notify'"
+		or "'music','chest','levelup','quest','upgrade','flip','turn','notify'"
 	local js = [[
 	(function(base){
 		if(window._gvAudio)return;
@@ -85,7 +92,8 @@ function M.load_deferred(base_url)
 		var syncMus=function(){
 			if(!musWant)return;
 			var useBat=(wantMode==='battle' && !!bufs.music_battle);
-			if(!useBat && bufs.music && !hubStarted){
+			var useOff=(wantMode==='off');
+			if(!useBat && !useOff && bufs.music && !hubStarted){
 				hubStarted=true;
 				var s1=ctx.createBufferSource();
 				s1.buffer=bufs.music; s1.loop=true; s1.connect(hubG); s1.start(0);
@@ -98,10 +106,10 @@ function M.load_deferred(base_url)
 			var t=ctx.currentTime;
 			try{
 				hubG.gain.cancelScheduledValues(t); hubG.gain.setValueAtTime(hubG.gain.value,t);
-				hubG.gain.linearRampToValueAtTime(useBat?0:1, t+0.6);
+				hubG.gain.linearRampToValueAtTime((useBat||useOff)?0:1, t+0.6);
 				batG.gain.cancelScheduledValues(t); batG.gain.setValueAtTime(batG.gain.value,t);
 				batG.gain.linearRampToValueAtTime(useBat?1:0, t+0.6);
-			}catch(e){hubG.gain.value=useBat?0:1; batG.gain.value=useBat?1:0;}
+			}catch(e){hubG.gain.value=(useBat||useOff)?0:1; batG.gain.value=useBat?1:0;}
 		};
 		var loadOne=function(name){
 			return fetch(base+'lazy/sfx/'+name+'.wav').then(function(r){return r.ok?r.arrayBuffer():null;}).then(function(ab){
@@ -125,7 +133,7 @@ function M.load_deferred(base_url)
 			setMode:function(m){wantMode=m||'hub';syncMus();}
 		};
 		window._gvAudio.gains(]] .. (ad_muted and "0" or "1") .. [[,]] .. (sound_on and "1" or "0") .. [[,]] .. (music_on and tostring(MUSIC_GAIN) or "0") .. [[);
-		['music','music_battle','chest','levelup','quest','upgrade','flip','turn','notify'].reduce(function(p,n){
+		[]] .. lazy_names .. [[].reduce(function(p,n){
 			return p.then(function(){return loadOne(n);});
 		}, Promise.resolve());
 	})(']] .. b .. [[');
@@ -142,7 +150,8 @@ function M.start_music()
 end
 
 function M.set_music(mode)
-	music_mode = (mode == "battle") and "battle" or "hub"
+	-- "off" = the fight has no music at all (hub track faded out, battle track never started).
+	music_mode = (mode == "battle") and (BATTLE_MUSIC and "battle" or "off") or "hub"
 	if html5 then
 		pcall(html5.run, "window._gvAudio && window._gvAudio.setMode('" .. music_mode .. "')")
 	end
