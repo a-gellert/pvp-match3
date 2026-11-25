@@ -312,21 +312,42 @@ end
 
 -- Progress bar (Druid progress) with optional "ghost" trail that catches up later.
 -- Returns table { bg, fill, prog, ghost, label, set(cur, max, extra) }
+-- opts.plain: static bar with no Druid component. Use it for bars inside nodes that are deleted
+-- outside a Druid layer close (e.g. the battle HUD rebuilt every turn): Druid's progress keeps
+-- a reference and its on_remove would call gui.set_size on the deleted node.
 function M.bar(parent, x, y, w, h, ratio, color, opts)
 	opts = opts or {}
 	local bg = M.slice(parent, "bar_bg", x, y, w, h, M.WHITE, 8)
 	local inner_w, inner_h = w - 6, math.max(6, h - 6)
+	local slice_w = 12 -- bar_fill 9-slice: left + right borders
 	local r = { bg = bg }
-	if opts.ghost then
-		local g = M.slice(bg, "bar_fill", -inner_w / 2, 0, inner_w, inner_h, opts.ghost_color or V4(1, 0.95, 0.85, 0.85), 6)
-		gui.set_pivot(g, gui.PIVOT_W)
-		r.ghost = M.druid:new_progress(g, "x", ratio)
-		r.ghost_node = g
+	local function fill_node(c)
+		local n = M.slice(bg, "bar_fill", -inner_w / 2, 0, inner_w, inner_h, c or M.GREEN, 6)
+		gui.set_pivot(n, gui.PIVOT_W)
+		return n
 	end
-	local f = M.slice(bg, "bar_fill", -inner_w / 2, 0, inner_w, inner_h, color or M.GREEN, 6)
-	gui.set_pivot(f, gui.PIVOT_W)
+	local function set_plain(node, value)
+		value = math.max(0, math.min(1, value))
+		local total = value * inner_w
+		gui.set_size(node, V3(math.max(total, slice_w), inner_h, 0))
+		gui.set_scale(node, V3(math.min(total / slice_w, 1), 1, 1))
+	end
+	if opts.ghost then
+		local g = fill_node(opts.ghost_color or V4(1, 0.95, 0.85, 0.85))
+		r.ghost_node = g
+		if opts.plain then
+			set_plain(g, ratio)
+		else
+			r.ghost = M.druid:new_progress(g, "x", ratio)
+		end
+	end
+	local f = fill_node(color)
 	r.fill = f
-	r.prog = M.druid:new_progress(f, "x", ratio)
+	if opts.plain then
+		set_plain(f, ratio)
+	else
+		r.prog = M.druid:new_progress(f, "x", ratio)
+	end
 	if opts.text then
 		local ts = opts.text_size or math.max(14, h - 6)
 		r.label = M.text(bg, opts.text, 0, 1, ts, opts.text_color or M.WHITE)
@@ -334,6 +355,11 @@ function M.bar(parent, x, y, w, h, ratio, color, opts)
 	end
 	function r.to(value, instant)
 		value = math.max(0, math.min(1, value))
+		if opts.plain then
+			set_plain(f, value)
+			if r.ghost_node then set_plain(r.ghost_node, value) end
+			return
+		end
 		if instant then r.prog:set_value(value) else r.prog:to(value) end
 		if r.ghost then
 			if value >= r.ghost:get() or instant then

@@ -544,7 +544,7 @@ function M.refresh_hud()
 					local gl = ui.glow(ui.box(st.hud, "glow", bx, by, bw + 18, bh + 18, tint(gc, 0.55)))
 					ui.pulse(gl, 1.12, 0.42)
 				end
-				ui.bar(st.hud, bx, by, bw, bh, ratio, gc, { text = ch .. "/" .. mx, text_size = 11 })
+				ui.bar(st.hud, bx, by, bw, bh, ratio, gc, { text = ch .. "/" .. mx, text_size = 11, plain = true })
 				local orb_x = bx - (U.rune_dir or 1) * (bw / 2 + 8)
 				ui.box(st.hud, "rune_bg", orb_x, by, 20, 20)
 				ui.box(st.hud, ui.gem_sprite(col), orb_x, by, 15, 15)
