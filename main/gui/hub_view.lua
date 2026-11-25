@@ -19,12 +19,11 @@ local V3 = vmath.vector3
 local V4 = vmath.vector4
 
 local TABS = {
-	{ id = "shop",   icon = "icon_shop",  key = "TAB_SHOP" },
-	{ id = "cards",  icon = "icon_cards", key = "TAB_CARDS" },
-	{ id = "home",   icon = "icon_pvp",   key = "TAB_HOME" },
-	{ id = "tower",  icon = "icon_fire",  key = "TAB_TOWER" },
-	{ id = "map",    icon = "icon_map",   key = "TAB_MAP" },
-	{ id = "quests", icon = "icon_quest", key = "TAB_QUESTS" },
+	{ id = "shop",  icon = "icon_shop",  key = "TAB_SHOP" },
+	{ id = "cards", icon = "icon_cards", key = "TAB_CARDS" },
+	{ id = "home",  icon = "icon_pvp",   key = "TAB_HOME" },
+	{ id = "tower", icon = "icon_fire",  key = "TAB_TOWER" },
+	{ id = "map",   icon = "icon_map",   key = "TAB_MAP" },
 }
 local VIEWS = { cards = cards_view, map = map_view, shop = shop_view, quests = quests_view, tower = tower_view }
 
@@ -108,8 +107,8 @@ local function nav_bar(app, cx0, cx1, h)
 		gui.set_inherit_alpha(lbl, false)
 		ui.button(hit, function() app.set_tab(tab.id) end, { silent = true })
 		local cnt = badges[tab.id] or 0
-		local tut_hand = tab.id == "cards" and not active and progress.data.onboarding_step == 2
-		local tower_hand = tab.id == "tower" and not active and progress.tower_hint_ready()
+		local tut_hand = tab.id == "cards" and not active and not progress.data.onboarding_done and (progress.data.onboarding_step == 1 or progress.data.onboarding_step == 2)
+		local tower_hand = tab.id == "tower" and not active and not tut_hand and progress.tower_hint_ready()
 		if cnt > 0 and not active and not tut_hand and not tower_hand then
 			local bd = ui.badge(hit, isz / 2 + 4, isz / 2, cnt, 30)
 			gui.set_inherit_alpha(bd, false)
@@ -142,13 +141,14 @@ local function free_gift_tile(app, parent, x, y, w, h)
 	end)
 end
 
-local function daily_tile(app, parent, x, y, w, h)
-	local pending = quests.login_pending(progress.data)
-	local box = ui.slice(parent, pending and "card_rare" or "panel_dark", x, y, w, h, ui.WHITE, 18)
-	local ic = ui.icon(box, "icon_calendar", 0, 12, math.min(h - 44, 70))
-	if pending then ui.bob(ic, 5, 0.5); ui.badge(box, w / 2 - 6, h / 2 - 6, 1, 30) end
-	ui.label(box, i18n.t("DAILY_SHORT"), 0, -h / 2 + 20, 16, pending and ui.GOLD or ui.BONE, w - 12)
-	ui.button(box, function() app.open_popup("daily") end)
+local function quests_tile(app, parent, x, y, w, h)
+	local d = progress.data
+	local n = quests.claimable_count(d) + (quests.login_pending(d) and 1 or 0)
+	local box = ui.slice(parent, n > 0 and "card_rare" or "panel_dark", x, y, w, h, ui.WHITE, 18)
+	local ic = ui.icon(box, "icon_quest", 0, 12, math.min(h - 44, 70))
+	if n > 0 then ui.bob(ic, 5, 0.5); ui.badge(box, w / 2 - 6, h / 2 - 6, n, 30) end
+	ui.label(box, i18n.t("TAB_QUESTS"), 0, -h / 2 + 20, 16, n > 0 and ui.GOLD or ui.BONE, w - 12)
+	ui.button(box, function() app.set_tab("quests") end)
 end
 
 -- Daily Trial tile: today's boss face, "fight" state with a badge or a "done" check + streak.
@@ -204,29 +204,31 @@ end
 local function showcase(app, parent, cx, cy, w, h)
 	local d = progress.data
 	ui.slice(parent, "panel_dark", cx, cy, w, h, ui.WHITE, 20)
-	ui.box(parent, "arena_bg", cx, cy, w - 14, h - 14, V4(0.8, 0.82, 0.95, 1))
-	ui.box(parent, "vignette", cx, cy, w - 14, h - 14, V4(1, 1, 1, 0.8))
-	local sz = math.min(150, h * 0.5, w * 0.24)
+	ui.box(parent, "arena_bg", cx, cy, w - 14, h - 14, V4(0.9, 0.92, 1, 1))
+	ui.box(parent, "vignette", cx, cy, w - 14, h - 14, V4(1, 1, 1, 0.6))
+	local sz = math.min(144, h * 0.44, w * 0.24)
 	local xs = { -0.28, 0, 0.28 }
 	for i, col in ipairs(config.ATTACK_COLORS) do
 		local sq = squads.get(d.slots[col])
-		local sx, sy = cx + w * xs[i], cy - h * 0.06 + (i == 2 and -h * 0.06 or h * 0.04)
+		local sx, sy = cx + w * xs[i], cy + 12 + (i == 2 and -h * 0.04 or h * 0.04)
 		ui.box(parent, "glow", sx, sy - sz * 0.36, sz * 0.9, sz * 0.26, V4(0, 0, 0, 0.55))
-		local gl = ui.glow(ui.box(parent, "glow", sx, sy, sz * 1.4, sz * 1.4, V4(ui.GEM_COLOR[col].x, ui.GEM_COLOR[col].y, ui.GEM_COLOR[col].z, 0.25)))
+		local gl = ui.glow(ui.box(parent, "glow", sx, sy, sz * 1.4, sz * 1.4, V4(ui.GEM_COLOR[col].x, ui.GEM_COLOR[col].y, ui.GEM_COLOR[col].z, 0.28)))
 		ui.pulse(gl, 1.1, 1.2 + i * 0.2)
 		local art = ui.icon(parent, sq.sprite, sx, sy, sz)
 		ui.bob(art, 5, 1.1 + i * 0.15, i * 0.2)
 		ui.button(art, function() app.open_popup("card", { id = sq.id }) end)
 		local c = d.cards[sq.id]
-		local lv = ui.slice(parent, "panel_dark", sx, sy - sz * 0.56, 72, 26, ui.WHITE, 10)
+		local lv = ui.slice(parent, "panel_dark", sx, sy - sz * 0.54, 72, 26, ui.WHITE, 10)
 		ui.label(lv, i18n.t("LVL_FMT", { n = c.level }), 0, 1, 15, ui.GOLD, 66)
 	end
 	-- Commander stats strip
-	local strip = ui.slice(parent, "panel_dark", cx, cy + h / 2 - 28, math.min(w - 40, 420), 40, V4(1, 1, 1, 0.9), 14)
+	local strip = ui.slice(parent, "panel_dark", cx, cy + h / 2 - 28, math.min(w - 28, 420), 40, V4(1, 1, 1, 0.9), 14)
 	ui.box(strip, "icon_heart", -110, 1, 26, 26)
 	ui.text(strip, tostring(progress.hero_hp()), -66, 2, 19, ui.BONE)
 	ui.box(strip, "icon_move_orb", 20, 1, 24, 24)
 	ui.text(strip, i18n.t("MOVES_FMT", { n = d.max_moves }), 90, 2, 19, ui.BONE)
+	-- Active Class Synergy badge
+	widgets.synergy_pill(parent, progress.synergy(), cx, cy - h / 2 + 26, w - 20, 36)
 end
 
 local function chapter_bar(app, parent, cx, y, w, h)
@@ -341,17 +343,14 @@ local function build_home(app, parent, R)
 		local sc_top = R.y1 - 118
 		local sc_bot = bar_y + 44
 		showcase(app, parent, lcx, (sc_top + sc_bot) / 2, lw, sc_top - sc_bot)
-		-- Right column: gift + daily (+ trial), then chests 2x2
+		-- Right column: quests + trial (when unlocked), then chests 2x2
 		local tile_h = 150
 		local ty = R.y1 - tile_h / 2 - 4
 		if d.onboarding_done then
-			local tw3 = (rw - 16) / 3
-			free_gift_tile(app, parent, rcx - tw3 - 8, ty, tw3, tile_h)
-			daily_tile(app, parent, rcx, ty, tw3, tile_h)
-			trial_tile(app, parent, rcx + tw3 + 8, ty, tw3, tile_h)
+			quests_tile(app, parent, rcx - rw / 4 - 4, ty, rw / 2 - 8, tile_h)
+			trial_tile(app, parent, rcx + rw / 4 + 4, ty, rw / 2 - 8, tile_h)
 		else
-			free_gift_tile(app, parent, rcx - rw / 4 - 4, ty, rw / 2 - 8, tile_h)
-			daily_tile(app, parent, rcx + rw / 4 + 4, ty, rw / 2 - 8, tile_h)
+			quests_tile(app, parent, rcx, ty, rw - 8, tile_h)
 		end
 		widgets.section(parent, i18n.t("CHESTS"), rcx, ty - tile_h / 2 - 34, rw, "chest_wood")
 		local ch_top = ty - tile_h / 2 - 62
@@ -360,8 +359,7 @@ local function build_home(app, parent, R)
 			local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
 			local x = rcx + (col - 0.5) * (rw / 2 + 4)
 			local y = ch_top - ch_h / 2 - row * (ch_h + 10)
-			local tn = widgets.chest_slot(parent, app, i, x, y, rw / 2 - 8, ch_h)
-			if tn then st.timers[#st.timers + 1] = { node = tn, fn = function() return i18n.fmt_time(progress.chest_remaining(i)) end } end
+			widgets.chest_slot(parent, app, i, x, y, rw / 2 - 8, ch_h)
 		end
 	else
 		local cx, w = R.cx, math.min(R.w, 720)
@@ -379,15 +377,15 @@ local function build_home(app, parent, R)
 		local sc_h = math.max(200, sc_top - sc_bot)
 		local tile_w = 112
 		showcase(app, parent, cx, sc_bot + sc_h / 2, w - (tile_w * 2 + 20), sc_h)
-		free_gift_tile(app, parent, cx - w / 2 + tile_w / 2, sc_bot + sc_h - 80, tile_w, 150)
-		daily_tile(app, parent, cx + w / 2 - tile_w / 2, sc_bot + sc_h - 80, tile_w, 150)
-		if d.onboarding_done and sc_h >= 320 then
-			trial_tile(app, parent, cx + w / 2 - tile_w / 2, sc_bot + sc_h - 240, tile_w, 150)
+		quests_tile(app, parent, cx - w / 2 + tile_w / 2, sc_bot + sc_h - 80, tile_w, 150)
+		if d.onboarding_done then
+			trial_tile(app, parent, cx + w / 2 - tile_w / 2, sc_bot + sc_h - 80, tile_w, 150)
+		else
+			free_gift_tile(app, parent, cx + w / 2 - tile_w / 2, sc_bot + sc_h - 80, tile_w, 150)
 		end
 		local cw = (w - 30) / 4
 		for i = 1, 4 do
-			local tn = widgets.chest_slot(parent, app, i, cx - w / 2 + cw / 2 + 6 + (i - 1) * (cw + 6), chest_y, cw, chest_h)
-			if tn then st.timers[#st.timers + 1] = { node = tn, fn = function() return i18n.fmt_time(progress.chest_remaining(i)) end } end
+			widgets.chest_slot(parent, app, i, cx - w / 2 + cw / 2 + 6 + (i - 1) * (cw + 6), chest_y, cw, chest_h)
 		end
 	end
 end

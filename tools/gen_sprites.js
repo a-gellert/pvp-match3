@@ -238,14 +238,14 @@ for (const [name, topGrad, botGrad, shadowBase, hiStroke] of [
   c.fill(ellipse(44, 20, 20, 6), [1, 1, 1, 0.28]);
   c.save('btn_round');
 }
-{ // cell_bg (96x96) - Carved stone socket / gem recess (Empires & Puzzles)
+{ // cell_bg (96x96) - Crisp carved stone socket for Blast blocks
   const c = canvas(96, 96);
-  c.fill(rbox(48, 49, 45, 45, 12), H('#090d16', 0.7));
-  c.outlined(rbox(48, 48, 44, 44, 11), vgrad(H('#273854'), H('#182438'), 4, 92), 2.5, H('#0c131f'));
-  c.stroke(rbox(48, 48, 42, 42, 10), vgrad(H('#111826'), H('#56729f'), 6, 90), 2.5);
-  c.fill(rbox(48, 48, 40, 40, 8), vgrad(H('#121b2b'), H('#1d2b42'), 9, 87));
-  c.fill(ellipse(48, 20, 33, 10), H('#080c14', 0.55));
-  c.fill(circle(48, 50, 27), [1, 1, 1, 0.05]);
+  c.fill(rbox(48, 49, 45, 45, 13), H('#070b14', 0.78));
+  c.outlined(rbox(48, 48, 44, 44, 12), vgrad(H('#354e78'), H('#1d2d47'), 4, 92), 2.5, H('#0a101c'));
+  c.stroke(rbox(48, 48, 42, 42, 10), vgrad(H('#162135'), H('#6f91c4'), 6, 90), 2.5);
+  c.fill(rbox(48, 48, 39, 39, 9), vgrad(H('#152238'), H('#233554'), 9, 87));
+  c.fill(ellipse(48, 20, 32, 9), H('#090e18', 0.48));
+  c.fill(rbox(48, 76, 28, 3, 2), H('#8bb0e8', 0.14));
   c.save('cell_bg');
 }
 { // bar_bg & bar_fill & square & FX - Glossy 3D capsule meters

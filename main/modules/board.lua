@@ -307,6 +307,68 @@ function M.spawn_curse(b, rng_inst)
 	return { r = p.r, c = p.c, turns = 3 }
 end
 
+function M.chain_random(b, rng_inst, count)
+	local existing = 0
+	local cands = {}
+	for r = 1, N do
+		for c = 1, N do
+			local g = b.grid[r][c]
+			if is_gem(g) then
+				if g.chains then
+					existing = existing + 1
+				elseif not g.special and not g.curse and not g.ice then
+					cands[#cands + 1] = { r = r, c = c }
+				end
+			end
+		end
+	end
+	if existing >= 4 or #cands == 0 then return {} end
+	(rng_inst or b.rng):shuffle(cands)
+	local chained = {}
+	local n = math.min(count or 1, 4 - existing, #cands)
+	for _, p in ipairs(cands) do
+		if #chained >= n then break end
+		local g = b.grid[p.r][p.c]
+		g.chains = 2
+		if #M.valid_moves(b.grid) >= 2 then
+			chained[#chained + 1] = { r = p.r, c = p.c }
+		else
+			g.chains = nil
+		end
+	end
+	return chained
+end
+
+function M.stone_random(b, rng_inst, count)
+	local existing = 0
+	local cands = {}
+	for r = 1, N do
+		for c = 1, N do
+			local g = b.grid[r][c]
+			if g and g.stone then
+				existing = existing + 1
+			elseif is_gem(g) and not g.special and not g.curse and not g.ice and not g.chains then
+				cands[#cands + 1] = { r = r, c = c }
+			end
+		end
+	end
+	if existing >= 4 or #cands == 0 then return {} end
+	(rng_inst or b.rng):shuffle(cands)
+	local placed = {}
+	local n = math.min(count or 1, 4 - existing, #cands)
+	for _, p in ipairs(cands) do
+		if #placed >= n then break end
+		local prev = b.grid[p.r][p.c]
+		b.grid[p.r][p.c] = { stone = true, hp = 1 }
+		if #M.valid_moves(b.grid) >= 2 then
+			placed[#placed + 1] = { r = p.r, c = p.c }
+		else
+			b.grid[p.r][p.c] = prev
+		end
+	end
+	return placed
+end
+
 function M.tick_curses(b)
 	local exploded, remaining = {}, {}
 	for r = 1, N do

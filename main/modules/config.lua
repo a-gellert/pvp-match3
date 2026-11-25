@@ -93,17 +93,16 @@ M.PVP_PRESTIGE_LOSE = 18
 M.STREAK_GOLD_BONUS = 0.15 -- +15% gold per PvP win in a row
 M.STREAK_MAX = 5
 
--- First 4 earned chests open immediately or in seconds during the first Poki session.
-M.EARLY_CHEST_DURATIONS = { 0, 0, 10, 20 }
+-- Web-friendly instant chests (no waiting timers or slot locks).
+M.EARLY_CHEST_DURATIONS = { 0, 0, 0, 0 }
 
 M.MAX_CHEST_SLOTS = 4
 M.CHEST_ORDER = { "wood", "silver", "royal" }
--- Every victory cuts this many seconds off the chest that is currently unlocking.
-M.CHEST_WIN_CUT = 45
+M.CHEST_WIN_CUT = 0
 M.CHESTS = {
 	wood = {
 		id = "wood",
-		duration = 10,        -- 10 seconds
+		duration = 0,
 		gold_min = 35,
 		gold_max = 55,
 		cards_min = 2,
@@ -116,7 +115,7 @@ M.CHESTS = {
 	},
 	silver = {
 		id = "silver",
-		duration = 120,       -- 2 minutes
+		duration = 0,
 		gold_min = 95,
 		gold_max = 145,
 		cards_min = 6,
@@ -129,7 +128,7 @@ M.CHESTS = {
 	},
 	royal = {
 		id = "royal",
-		duration = 420,       -- 7 minutes (web session friendly)
+		duration = 0,
 		gold_min = 280,
 		gold_max = 420,
 		cards_min = 14,

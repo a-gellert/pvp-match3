@@ -40,6 +40,10 @@ function M.card_tile(parent, sq, x, y, w, h, opts)
 	local art = ui.icon(card, sq.sprite, 0, 8, art_size, unlocked and ui.WHITE or V4(0.08, 0.09, 0.14, 0.9))
 	if unlocked then ui.bob(art, 3, 1.3, math.random() * 0.6) end
 	ui.box(card, ui.GEM_SPRITE[sq.color], -w / 2 + 20, ch / 2 - 20, 28, 28)
+	if unlocked and sq.class and squads.CLASS_ICON[sq.class] then
+		local cls_bg = ui.box(card, "badge_dot", -w / 2 + 50, ch / 2 - 20, 24, 24, ui.hex("#1b273b"))
+		ui.icon(cls_bg, squads.CLASS_ICON[sq.class], 0, 0, 16, ui.GOLD)
+	end
 
 	if unlocked then
 		local rw = math.min(w - 20, opts.deck and 120 or 96)
@@ -103,19 +107,25 @@ function M.section(parent, title, x, y, w, icon)
 	return bar
 end
 
--- Chest slot. Returns the timer text node (or nil) so the caller can refresh it.
+-- Active Class Synergy badge for the equipped 3-hero squad.
+function M.synergy_pill(parent, syn, x, y, w, h)
+	if not syn then return nil end
+	h = h or 44
+	local is_t2 = (syn.tier or 1) >= 2
+	local box = ui.slice(parent, is_t2 and "card_rare" or "panel_dark", x, y, w, h, ui.WHITE, 14)
+	local ic = (syn.class and squads.CLASS_ICON[syn.class]) or "icon_star"
+	ui.icon(box, ic, -w / 2 + 24, 0, 26, is_t2 and ui.GOLD or ui.DIAMOND)
+	local title = i18n.t("SYN_" .. syn.id)
+	local desc = i18n.t("SYND_" .. syn.id)
+	ui.label(box, title .. "  •  " .. desc, 14, 1, h >= 44 and 16 or 14, is_t2 and ui.GOLD or ui.BONE, w - 58)
+	return box
+end
+
+-- Chest slot (web instant open). Returns nil (no countdown timers).
 function M.chest_slot(parent, app, i, x, y, w, h)
 	local d = progress.data
 	local slot = d.chests[i]
-	local box = ui.slice(parent, "panel_dark", x, y, w, h, ui.WHITE, 18)
-	-- Victory speed-up toast (-45s) floats over the chest for a few seconds.
-	local toast = d.chest_toast
-	if toast and toast.slot == i and quests.now() < (toast.until_t or 0) then
-		local tag = ui.slice(box, "btn_crimson", 0, h / 2 - 16, 92, 32, ui.WHITE, 12)
-		ui.text(tag, "-" .. tostring(toast.cut or config.CHEST_WIN_CUT) .. "s", 0, 2, 17, ui.WHITE)
-		ui.pulse(tag, 1.14, 0.35)
-		ui.expire(tag, nil, 6)
-	end
+	local box = ui.slice(parent, slot and "card_rare" or "panel_dark", x, y, w, h, ui.WHITE, 18)
 	if not slot then
 		gui.set_alpha(box, 0.7)
 		ui.box(box, "chest_wood", 0, 10, math.min(w - 30, 70), math.min(w - 30, 70), V4(0.2, 0.22, 0.3, 0.6))
@@ -123,44 +133,23 @@ function M.chest_slot(parent, app, i, x, y, w, h)
 		return nil
 	end
 	local def = config.CHESTS[slot.rarity]
-	local rem = progress.chest_remaining(i)
 	local size = math.min(w - 20, h - 64, 92)
-	local ready = slot.unlocking and rem <= 0
-	if ready then
-		local rays = ui.glow(ui.box(box, "rays", 0, 14, size * 2, size * 2, V4(1, 0.85, 0.4, 0.45)))
-		ui.spin(rays, 7)
-	end
+	local rays = ui.glow(ui.box(box, "rays", 0, 14, size * 2, size * 2, V4(1, 0.85, 0.4, 0.45)))
+	ui.spin(rays, 7)
 	local ic = ui.icon(box, def.sprite, 0, 16, size)
+	ui.bob(ic, 6, 0.45)
 	ui.button(box, function()
-		if ready then
-			local res = progress.open_chest(i, false)
-			if res then app.open_popup("chest", res) end
-		else
-			app.open_popup("chest_info", { slot = i })
-		end
+		local res = progress.open_chest(i, false)
+		if res then app.open_popup("chest", res) end
 	end)
-	local timer_node
-	if ready then
-		ui.bob(ic, 6, 0.45)
-		local b = ui.slice(box, "btn_gold", 0, -h / 2 + 24, w - 16, 38, ui.WHITE, 14)
-		ui.label(b, i18n.t("READY"), 0, 3, 17, ui.WHITE, w - 30)
-		ui.pulse(b, 1.06, 0.4)
-		if i == 1 and d.onboarding_step == 1 then
-			local hand = ui.box(box, "icon_hand", 0, 24, 54, 54)
-			ui.pulse(hand, 1.22, 0.4)
-		end
-	elseif slot.unlocking then
-		timer_node = ui.text(box, i18n.fmt_time(rem), 0, -h / 2 + 46, 17, ui.GOLD)
-		local cost = progress.chest_rush_cost(i)
-		local pill = ui.slice(box, "btn_purple", 0, -h / 2 + 20, w - 16, 32, ui.WHITE, 12)
-		ui.box(pill, "icon_diamond", -18, 1, 20, 20)
-		ui.text(pill, tostring(cost), 10, 2, 16, ui.WHITE)
-	else
-		ui.label(box, i18n.t("CHEST_" .. slot.rarity), 0, -h / 2 + 46, 14, ui.BONE, w - 14)
-		local b = ui.slice(box, progress.any_chest_unlocking() and "btn_dark" or "btn_gold", 0, -h / 2 + 20, w - 16, 32, ui.WHITE, 12)
-		ui.label(b, i18n.fmt_time(progress.chest_duration(i)), 0, 2, 15, ui.WHITE, w - 30)
+	local b = ui.slice(box, "btn_gold", 0, -h / 2 + 24, w - 16, 38, ui.WHITE, 14)
+	ui.label(b, i18n.t("READY"), 0, 3, 17, ui.WHITE, w - 30)
+	ui.pulse(b, 1.06, 0.4)
+	if i == 1 and d.onboarding_step == 1 then
+		local hand = ui.box(box, "icon_hand", 0, 24, 54, 54)
+		ui.pulse(hand, 1.22, 0.4)
 	end
-	return timer_node
+	return nil
 end
 
 return M

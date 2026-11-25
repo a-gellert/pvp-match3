@@ -76,12 +76,13 @@ local function score_blast(b, m, enemy, difficulty)
 	end
 
 	if difficulty >= 2 and enemy.squads then
-		for _, sq in pairs(enemy.squads) do
-			if sq.runes and sq.rune_filled then
-				if (not sq.rune_filled[1] and sq.runes[1] == col) or (not sq.rune_filled[2] and sq.runes[2] == col) then
-					local ready_now = (sq.rune_filled[1] or sq.rune_filled[2])
-					score = score + (ready_now and 26 or 12)
-				end
+		local sq = enemy.squads[col]
+		if sq and sq.skill and sq.skill_max then
+			local rem = sq.skill_max - (sq.skill_charge or 0)
+			if n >= rem then
+				score = score + 28
+			elseif (sq.skill_charge or 0) > 0 then
+				score = score + 10
 			end
 		end
 	end
@@ -132,12 +133,13 @@ local function score_swap(b, m, enemy, difficulty)
 			score = score + 18
 		end
 		if difficulty >= 2 and enemy.squads then
-			for _, sq in pairs(enemy.squads) do
-				if sq.runes and sq.rune_filled then
-					if (not sq.rune_filled[1] and sq.runes[1] == grp.color) or (not sq.rune_filled[2] and sq.runes[2] == grp.color) then
-						local ready_now = (sq.rune_filled[1] or sq.rune_filled[2])
-						score = score + (ready_now and 24 or 10)
-					end
+			local sq = enemy.squads[grp.color]
+			if sq and sq.skill and sq.skill_max then
+				local rem = sq.skill_max - (sq.skill_charge or 0)
+				if n >= rem then
+					score = score + 26
+				elseif (sq.skill_charge or 0) > 0 then
+					score = score + 9
 				end
 			end
 		end

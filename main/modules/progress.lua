@@ -146,6 +146,15 @@ function M.load(fresh)
 			if (loaded.version or 0) < 3 then
 				loaded.battle_speed = 2
 			end
+			-- Instant web chests: clear any legacy wait timers on load.
+			for i = 1, config.MAX_CHEST_SLOTS do
+				local ch = loaded.chests and loaded.chests[i]
+				if ch then
+					ch.duration = 0
+					ch.unlocking = true
+					ch.end_time = 0
+				end
+			end
 			-- Guaranteed story squads for already cleared stages (idempotent for older saves).
 			for stage_id, id in pairs(campaign.STORY_UNLOCKS) do
 				local c = loaded.cards[id]
@@ -176,8 +185,14 @@ function M.tick_day()
 end
 
 -- ---------------------------------------------------------------- commander
+function M.synergy()
+	return squads.synergy(M.data.slots)
+end
+
 function M.hero_hp()
-	return config.commander_hp(M.data.commander_lvl, M.data.max_moves, M.data.prestige)
+	local base = config.commander_hp(M.data.commander_lvl, M.data.max_moves, M.data.prestige)
+	local syn = M.synergy()
+	return math.floor(base * (syn and syn.hp_mult or 1) + 0.5)
 end
 
 function M.heal_power()
@@ -317,7 +332,7 @@ function M.add_chest(rarity)
 	for i = 1, config.MAX_CHEST_SLOTS do
 		if not M.data.chests[i] then
 			local r = rarity or "wood"
-			local base_dur = config.CHESTS[r].duration
+			local base_dur = config.CHESTS[r].duration or 0
 			local n = math.max(M.data.stats.chests_earned or 0, M.data.onboarding_done and #config.EARLY_CHEST_DURATIONS or 0) + 1
 			M.data.stats.chests_earned = n
 			local cap = config.EARLY_CHEST_DURATIONS[n]
@@ -325,8 +340,8 @@ function M.add_chest(rarity)
 			M.data.chests[i] = {
 				rarity = r,
 				duration = dur,
-				unlocking = dur <= 0,
-				end_time = dur <= 0 and quests.now() or 0,
+				unlocking = true,
+				end_time = dur <= 0 and 0 or (quests.now() + dur),
 			}
 			M.save()
 			return i
@@ -380,6 +395,7 @@ end
 -- Victory reward: cut seconds off the chest that is currently unlocking.
 -- Returns { slot, rarity, cut, remaining } or nil when no chest is unlocking.
 function M.boost_active_chest(seconds)
+	if (config.CHEST_WIN_CUT or 0) <= 0 then return nil end
 	local slot = M.any_chest_unlocking()
 	if not slot then return nil end
 	local ch = M.data.chests[slot]
@@ -845,26 +861,24 @@ end
 
 -- ---------------------------------------------------------------- badges (red dots)
 -- ---------------------------------------------------------------- progressive disclosure
--- The Hub grows with the player: every tab opens after a win milestone so the first
--- session is not a wall of icons. `home` and `cards` exist from the first Hub visit.
+-- Simplified for web: open core tabs right after the 3 onboarding fights.
 function M.tab_unlocked(id)
 	if id == "home" then return true end
 	local wins = M.data.stats.wins or 0
-	if id == "cards" then return wins >= 3 or M.data.onboarding_done == true end
-	if id == "tower" then return wins >= 4 end
-	if id == "map" or id == "quests" then return wins >= 5 end
-	if id == "shop" then return wins >= 6 end
+	local done = M.data.onboarding_done == true
+	if id == "cards" or id == "tower" or id == "map" then return wins >= 3 or done end
+	if id == "shop" or id == "quests" then return wins >= 4 or done end
 	return true
 end
 
--- PvP and the Daily Trial open together with the Shop (6 wins).
+-- PvP opens together with the Shop after 4 wins (or onboarding).
 function M.pvp_unlocked()
-	return (M.data.stats.wins or 0) >= 6
+	return (M.data.stats.wins or 0) >= 4 or M.data.onboarding_done == true
 end
 
--- One-time hand pointer on the freshly unlocked Tower tab (free Gauntlet run).
+-- Only show the Tower hint once if the player hasn't visited Tower yet and isn't in onboarding card step.
 function M.tower_hint_ready()
-	return M.tab_unlocked("tower") and not M.data.tower_hint_seen
+	return M.tab_unlocked("tower") and M.data.onboarding_done == true and not M.data.tower_hint_seen
 end
 
 function M.badges()
@@ -873,15 +887,12 @@ function M.badges()
 	for _, s in ipairs(squads.LIST) do
 		if M.can_upgrade_card(s.id) then b.cards = b.cards + 1 end
 	end
-	b.quests = quests.claimable_count(d) + (quests.login_pending(d) and 1 or 0)
-	if M.free_deal_available() then b.shop = 1 end
+	b.quests = quests.claimable_count(d)
 	if M.star_chest_ready() then b.map = 1 end
 	for i = 1, config.MAX_CHEST_SLOTS do
 		local ch = d.chests[i]
 		if ch and ch.unlocking and M.chest_remaining(i) <= 0 then b.home = b.home + 1 end
 	end
-	-- Free gift / trial / road keep their own on-tile badges; the Battle tab only
-	-- reports ready chest slots to avoid a permanent red dot.
 	return b
 end
 

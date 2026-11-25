@@ -5,6 +5,7 @@
 -- (clear -> specials -> gravity -> refill) and combat FX are synced to the step that caused them.
 local ui = require "main.gui.ui"
 local config = require "main.modules.config"
+local squads = require "main.modules.squads"
 local board = require "main.modules.board"
 local battle = require "main.modules.battle"
 local campaign = require "main.modules.campaign"
@@ -77,7 +78,7 @@ local function tint(c, a) return V4(c.x, c.y, c.z, a) end
 local function make_gem(r, c, gem, start_y)
 	if not gem or gem.hole then return nil end
 	local x, y = cell_pos(r, c)
-	local gs = st.cell * 0.88
+	local gs = st.cell * 0.91
 	if gem.stone then
 		local tint_col = (gem.hp or 1) >= 2 and V4(0.85, 0.88, 0.96, 1) or V4(1, 0.78, 0.65, 1)
 		local n = ui.box(st.gem_layer, "obs_stone", x, start_y or y, st.cell * 0.94, st.cell * 0.94, tint_col)
@@ -526,25 +527,27 @@ function M.refresh_hud()
 		ui.pulse(gl, 1.04, 0.35)
 	end
 
-	-- Rune crystals next to each squad (2 filled -> special skill)
+	-- Hero Skill Charge bars next to each squad (colour blocks charge that lane's hero skill)
 	for _, side in ipairs(SIDES) do
 		for _, col in ipairs(LANES) do
 			local sq = s[side].squads[col]
 			local U = unit(side, col)
-			if sq and sq.runes and U and not U.dead then
-				for slot = 1, 2 do
-					local rcol = sq.runes[slot]
-					local filled = sq.rune_filled and sq.rune_filled[slot]
-					local rx, ry = U.rune_x + U.rune_dir * (slot - 1) * st.rune_step, U.rune_y
-					ui.box(st.hud, "rune_bg", rx, ry, st.rune_size, st.rune_size)
-					if filled then
-						local gl = ui.glow(ui.box(st.hud, "glow", rx, ry, st.rune_size * 1.5, st.rune_size * 1.5, ui.GEM_COLOR[rcol] or ui.WHITE))
-						ui.pulse(gl, 1.2, 0.5)
-					end
-					local gs = st.rune_size * (filled and 0.8 or 0.6)
-					local gc = ui.box(st.hud, ui.GEM_SPRITE[rcol] or "gem_red", rx, ry, gs, gs)
-					if not filled then gui.set_alpha(gc, 0.4) end
+			if sq and sq.skill and U and not U.dead then
+				local mx = math.max(1, sq.skill_max or 8)
+				local ch = math.max(0, math.min(mx, sq.skill_charge or 0))
+				local ratio = ch / mx
+				local bw = U.bar_w or 58
+				local bh = 14
+				local bx, by = U.bar_x, U.bar_y
+				local gc = ui.GEM_COLOR[col] or ui.GOLD
+				if ch >= mx - 2 then
+					local gl = ui.glow(ui.box(st.hud, "glow", bx, by, bw + 18, bh + 18, tint(gc, 0.55)))
+					ui.pulse(gl, 1.12, 0.42)
 				end
+				ui.bar(st.hud, bx, by, bw, bh, ratio, gc, { text = ch .. "/" .. mx, text_size = 11 })
+				local orb_x = bx - (U.rune_dir or 1) * (bw / 2 + 8)
+				ui.box(st.hud, "rune_bg", orb_x, by, 20, 20)
+				ui.box(st.hud, ui.gem_sprite(col), orb_x, by, 15, 15)
 			end
 		end
 	end
@@ -645,12 +648,15 @@ local function spawn_unit(parent, side, sq, x, y, size, phase)
 	local flip = side == "enemy" and -1 or 1
 	gui.set_scale(vis, V3(flip, 1, 1))
 	gui.animate(vis, "position.y", 4, gui.EASING_INOUTSINE, 1.15, phase, nil, gui.PLAYBACK_LOOP_PINGPONG)
-	-- Level plaque + star tier under each squad
-	local plate = ui.slice(holder, "panel_dark", 0, -size * 0.58, 94, 26, V4(1, 1, 1, 0.92), 10)
-	ui.text(plate, i18n.t("LVL_FMT", { n = lvl }), -16, 1, 14, ui.GOLD)
+	-- Level plaque + star tier + class icon under each squad
+	local plate = ui.slice(holder, "panel_dark", 0, -size * 0.56, 102, 24, V4(1, 1, 1, 0.94), 10)
+	if sq.class and squads.CLASS_ICON[sq.class] then
+		ui.icon(plate, squads.CLASS_ICON[sq.class], -39, 1, 14, ui.GOLD)
+	end
+	ui.text(plate, i18n.t("LVL_FMT", { n = lvl }), -10, 1, 13, ui.GOLD)
 	local stars = math.min(3, 1 + math.floor((lvl - 1) / 3))
 	for k = 1, 3 do
-		ui.box(plate, k <= stars and "icon_star" or "icon_star_empty", 15 + (k - 1) * 13, 1, 12, 12)
+		ui.box(plate, k <= stars and "icon_star" or "icon_star_empty", 18 + (k - 1) * 12, 1, 11, 11)
 	end
 	return { holder = holder, vis = vis, ground = ground, home = { x = x, y = y }, flip = flip, dead = false }
 end
@@ -776,35 +782,40 @@ function M.build(app, parent)
 	local inner = ui.pane(st.zoom, -acx, -acy)
 	st.shake = ui.pane(inner, 0, 0)
 	ui.slice(st.shake, "panel_dark", acx, acy, aw, ah, ui.WHITE, 20)
-	ui.box(st.shake, s.arena or "arena_bg", acx, acy, aw - 14, ah - 14, V4(0.55 + th.x * 0.45, 0.55 + th.y * 0.45, 0.55 + th.z * 0.45, 1))
-	ui.box(st.shake, "vignette", acx, acy, aw - 14, ah - 14, V4(1, 1, 1, 0.75))
+	ui.box(st.shake, s.arena or "arena_bg", acx, acy, aw - 14, ah - 14, V4(0.76 + th.x * 0.24, 0.76 + th.y * 0.24, 0.78 + th.z * 0.22, 1))
+	ui.box(st.shake, "vignette", acx, acy, aw - 14, ah - 14, V4(1, 1, 1, 0.44))
 
 	-- Lane row: [squad] -- (gem) -- [squad]; matched gems of a colour make that squad strike across
-	local pad = 8
+	local pad = s.boss_mod and 34 or 8
 	st.lane_h = (ah - pad * 2) / 3
-	st.us = math.max(48, math.min(st.lane_h - 10, aw * (is_land and 0.2 or 0.24), 170))
+	st.us = math.max(48, math.min(st.lane_h - 12, aw * (is_land and 0.2 or 0.24), 166))
 	st.rune_size = is_land and 24 or 20
 	st.rune_step = st.rune_size + 3
 	local ms = math.min(46, st.lane_h * 0.36)
-	local ux = aw / 2 - st.us * 0.55 - 10
+	local ux = aw / 2 - st.us * 0.60 - 12
 	for i, col in ipairs(LANES) do
 		local ly = st.arena_y1 - pad - (i - 0.5) * st.lane_h
 		local c = ui.GEM_COLOR[col]
-		local band = ui.box(st.shake, "band", acx, ly, aw - 24, st.lane_h - 8, tint(c, 0.12))
+		local band = ui.box(st.shake, "band", acx, ly, aw - 24, st.lane_h - 10, tint(c, 0.20))
 		gui.set_blend_mode(band, gui.BLEND_ADD)
-		ui.box(st.shake, "rune_bg", acx, ly, ms * 1.3, ms * 1.3, V4(1, 1, 1, 0.85))
-		local mark = ui.box(st.shake, ui.GEM_SPRITE[col], acx, ly, ms, ms)
+		ui.box(st.shake, "rune_bg", acx, ly, ms * 1.32, ms * 1.32, V4(1, 1, 1, 0.92))
+		local mark = ui.box(st.shake, ui.gem_sprite(col), acx, ly, ms, ms)
 		ui.pulse(mark, 1.06, 0.9 + i * 0.1)
 		for _, side in ipairs(SIDES) do
 			local dir = side == "player" and -1 or 1
 			local sx = acx + dir * ux
 			local U = spawn_unit(st.shake, side, s[side].squads[col], sx, ly, st.us, i * 0.25 + (side == "enemy" and 0.4 or 0))
-			-- Runes on the inner side of the squad, below its centre
+			-- Skill charge bar on the inner side of each squad
 			U.rune_dir = -dir
-			U.rune_x = sx - dir * (st.us * 0.5 + st.rune_size * 0.5 + 6)
-			U.rune_y = ly - st.us * 0.28
+			U.bar_w = is_land and 74 or 56
+			U.bar_x = sx - dir * (st.us * 0.5 + U.bar_w * 0.5 + 16)
+			U.bar_y = ly - st.us * 0.22
 			st.units[side][col] = U
 		end
+	end
+	if s.boss_mod then
+		local bm = ui.slice(st.shake, "btn_crimson", acx, st.arena_y1 - 24, math.min(aw - 40, 360), 28, ui.WHITE, 10)
+		ui.label(bm, i18n.t("BOSS_MOD_" .. s.boss_mod), 0, 1, 14, ui.GOLD, math.min(aw - 60, 340))
 	end
 
 	-- ---- turn bar: [face | HP + shield + moves]  [ YOUR TURN ]  [HP + shield + moves | face]
@@ -840,7 +851,7 @@ function M.build(app, parent)
 			if cell and cell.hole then
 				ui.box(st.root, "obs_hole", x, y, st.cell - 2, st.cell - 2)
 			else
-				ui.box(st.root, "cell_bg", x, y, st.cell - 4, st.cell - 4, (r + c) % 2 == 0 and ui.WHITE or V4(0.9, 0.92, 1, 1))
+				ui.box(st.root, "cell_bg", x, y, st.cell - 3, st.cell - 3, (r + c) % 2 == 0 and ui.WHITE or V4(0.84, 0.88, 1, 1))
 			end
 		end
 	end
@@ -1169,16 +1180,17 @@ local function schedule_effect(ev, t)
 			support_fx(ev, ui.BLUE, "icon_shield", "shield")
 		end)
 		return t + dur(0.24)
-	elseif k == "rune" then
+	elseif k == "charge" then
 		at(t, function()
 			local U = unit(side_of(ev.who), ev.color)
-			if U then
-				local rx = U.rune_x + U.rune_dir * (ev.slot - 1) * st.rune_step
-				ui.burst(st.fx_layer, rx, U.rune_y, 4, ui.GEM_COLOR[ev.rune_color] or ui.GOLD, 28, 16)
-				ui.ring(st.fx_layer, rx, U.rune_y, 46, ui.GEM_COLOR[ev.rune_color] or ui.GOLD, dur(0.22))
+			if U and U.bar_x then
+				local gc = ui.GEM_COLOR[ev.color] or ui.GOLD
+				ui.burst(st.fx_layer, U.bar_x, U.bar_y, 4, gc, 26, 14)
+				ui.ring(st.fx_layer, U.bar_x, U.bar_y, 44, gc, dur(0.20))
 			end
+			M.refresh_hud()
 		end)
-		return t + dur(0.08)
+		return t + dur(0.06)
 	elseif k == "status" then
 		at(t, function()
 			local side = side_of(ev.who)
@@ -1233,6 +1245,37 @@ local function schedule_effect(ev, t)
 				local cx, cy = cell_pos(p.r, p.c)
 				ui.ring(st.fx_layer, cx, cy, st.cell * 1.4, ui.DIAMOND, dur(0.32))
 				ui.burst(st.fx_layer, cx, cy, 5, ui.DIAMOND, st.cell * 0.4, 16)
+			end
+			if ev.boss then
+				ui.banner(st.fx_layer, i18n.t("FREEZE_TAG"), st.board_cx, st.board_cy, 40, ui.DIAMOND, dur(0.5))
+			end
+			sync_board()
+		end)
+		return t + dur(0.20)
+	elseif k == "board_chain" then
+		at(t, function()
+			audio.play("blocked", 0.85, 0.9)
+			for _, p in ipairs(ev.cells or {}) do
+				local cx, cy = cell_pos(p.r, p.c)
+				ui.ring(st.fx_layer, cx, cy, st.cell * 1.4, ui.DIM, dur(0.30))
+				ui.burst(st.fx_layer, cx, cy, 5, ui.DIM, st.cell * 0.4, 16)
+			end
+			if ev.boss then
+				ui.banner(st.fx_layer, i18n.t("CHAIN_TAG"), st.board_cx, st.board_cy, 40, ui.BONE, dur(0.5))
+			end
+			sync_board()
+		end)
+		return t + dur(0.20)
+	elseif k == "board_stone" then
+		at(t, function()
+			audio.play("hit", 0.8, 0.75)
+			for _, p in ipairs(ev.cells or {}) do
+				local cx, cy = cell_pos(p.r, p.c)
+				ui.ring(st.fx_layer, cx, cy, st.cell * 1.4, ui.GOLD, dur(0.30))
+				ui.burst(st.fx_layer, cx, cy, 6, ui.GOLD, st.cell * 0.4, 18)
+			end
+			if ev.boss then
+				ui.banner(st.fx_layer, i18n.t("STONE_TAG"), st.board_cx, st.board_cy, 40, ui.GOLD, dur(0.5))
 			end
 			sync_board()
 		end)

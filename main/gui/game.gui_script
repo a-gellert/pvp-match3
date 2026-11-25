@@ -158,10 +158,8 @@ function app.set_tab(tab)
 end
 
 -- Things that pop up when the player arrives in the hub.
+-- Web flow: avoid modal spam on hub arrival; keep navigation direct.
 function app.hub_entered()
-	if progress.data.onboarding_done and quests.login_pending(progress.data) then
-		app.queue_popup("daily")
-	end
 end
 
 local function battle_opts(base)
@@ -186,6 +184,7 @@ function app.start_campaign(stage_id, skip_break)
 			waves = stg.waves,
 			arena = campaign.biome(stg.id).arena,
 			board_cfg = stg.board_cfg,
+			boss_mod = stg.boss_mod,
 			tutorial = stg.tutorial and not d.onboarding_done,
 			seed = os.time() + stg.id * 31,
 			enemy_name_key = stg.name_key,
@@ -253,6 +252,7 @@ function app.start_trial()
 			stage_id = 0,
 			arena = boss.arena,
 			board_cfg = boss.board_cfg,
+			boss_mod = boss.boss_mod,
 			seed = os.time() + 777,
 			enemy_name_key = boss.name_key,
 			enemy_face = boss.face,
@@ -288,6 +288,7 @@ function app.start_survival()
 			stage_id = 0,
 			arena = opp.arena,
 			board_cfg = opp.board_cfg,
+			boss_mod = opp.boss_mod,
 			seed = os.time() + step * 53,
 			enemy_name_key = opp.name_key,
 			enemy_face = opp.face,
@@ -664,6 +665,7 @@ local function debug_setup(ds)
 				local s = battle.new({
 					mode = "campaign", stage_id = n, seed = n * 1009 + s_i * 37,
 					board_cfg = stg.board_cfg,
+					boss_mod = stg.boss_mod,
 					waves = stg.waves,
 					enemy_boss = stg.boss,
 					player_hp = hp, player_moves = moves,

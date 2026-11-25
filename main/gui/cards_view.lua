@@ -85,7 +85,8 @@ end
 local function deck(app, parent, cx, top, w, card_w)
 	local d = progress.data
 	local card_h = math.floor(card_w * 1.5)
-	local h = 64 + card_h + 14 + 84
+	local syn_h = 46
+	local h = 64 + card_h + 12 + syn_h + 10 + 80
 	ui.slice(parent, "panel_stone", cx, top - h / 2, w, h, ui.WHITE, 22)
 	band(parent, cx, top - 34, w - 24, i18n.t("DECK"), tostring(progress.hero_hp()), "icon_heart")
 	local gap = (w - 24 - card_w * 3) / 2
@@ -98,7 +99,9 @@ local function deck(app, parent, cx, top, w, card_w)
 			on_tap = function() open_card(app, sq.id) end,
 		})
 	end
-	moves_row(app, parent, cx, top - 66 - card_h - 14 - 38, w - 24)
+	local syn_y = top - 66 - card_h - 12 - syn_h / 2
+	widgets.synergy_pill(parent, progress.synergy(), cx, syn_y, w - 24, syn_h)
+	moves_row(app, parent, cx, syn_y - syn_h / 2 - 10 - 35, w - 24)
 	return h
 end
 

@@ -64,6 +64,13 @@ local ENEMY_KEYS = {
 	"ENEMY_WARLOCK", "ENEMY_LICH", "ENEMY_KNIGHT", "ENEMY_DARK", "ENEMY_DRAKE", "ENEMY_OVERLORD",
 }
 local BOSS_KEYS = { "ENEMY_HUNTER", "ENEMY_LICH", "ENEMY_DRAKE", "ENEMY_DARK", "ENEMY_OVERLORD" }
+M.BOSS_MODS = {
+	[6]  = "stone_wall",
+	[12] = "frost_aura",
+	[18] = "ash_bombs",
+	[24] = "void_chains",
+	[30] = "overlord_chaos",
+}
 
 -- Expected player build when first reaching stage n (avg card level, moves, commander HP).
 -- Enemies are scaled against it; the simulation calibrates HP_K / BOSS_K.
@@ -77,7 +84,7 @@ end
 M.HP_K = 0.66
 M.BOSS_K = 1.20
 -- Per-boss tuning from the headless sim: keeps every boss in the 35-65% band.
-M.BOSS_TUNE = { [6] = 1.35, [12] = 1.15, [18] = 0.82, [24] = 1.30, [30] = 1.40 }
+M.BOSS_TUNE = { [6] = 2.15, [12] = 1.25, [18] = 1.00, [24] = 1.95, [30] = 1.95 }
 -- Gentle onboarding ramp: early enemies get less HP
 local function hp_ramp(n)
 	if n <= 6 then return 0.62 + n * 0.02 end
@@ -159,6 +166,7 @@ local function gen_stage(n, hand)
 		gold = stage_gold(n),
 		squads = squads,
 		boss = boss,
+		boss_mod = boss and M.BOSS_MODS[n] or nil,
 		waves = nil,
 		board_cfg = stage_board_cfg(n),
 	}
@@ -319,6 +327,7 @@ function M.trial_boss(day, max_unlocked, player_power)
 		squads = sq,
 		arena = M.BIOMES[biome_i].arena,
 		board_cfg = boss.board_cfg,
+		boss_mod = boss.boss_mod,
 	}
 end
 
@@ -360,6 +369,7 @@ function M.gauntlet_enemy(step, player_power, seed)
 		arena = arenas[((step - 1) % #arenas) + 1],
 		board_cfg = stage_board_cfg(eq),
 		boss = boss,
+		boss_mod = boss and "ash_bombs" or nil,
 	}
 end
 

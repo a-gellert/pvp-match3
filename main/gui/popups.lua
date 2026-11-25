@@ -71,7 +71,6 @@ B.win = function(app, root, data)
 	-- Fit the panel to its content: header + stars + rewards + optional rows + button block.
 	local need_h = 120 + 130 + 66 + 218
 		+ (((data.streak_bonus or 0) > 0 or data.trial) and 46 or 0)
-		+ (data.chest_boost and 46 or 0)
 		+ (data.speed_tip and 40 or 0)
 		+ (data.is_survival and 50 or 0)
 		+ (data.stars and 60 or 0)
@@ -137,15 +136,6 @@ B.win = function(app, root, data)
 		ui.pulse(fl, 1.15, 0.35)
 		ui.label(p, i18n.t("GAUNTLET_COMPLETE_FMT", { a = data.step or 0, b = data.total or 0 }), 20, y, 20, ui.GOLD, w - 200)
 		y = y - 46
-	end
-	if data.chest_boost then
-		local cb = ui.slice(p, "card_rare", 0, y - 22, w - 80, 54, ui.WHITE, 14)
-		local ci = ui.icon(cb, config.CHESTS[data.chest_boost.rarity].sprite, -(w - 80) / 2 + 32, 0, 40)
-		ui.pulse(ci, 1.12, 0.4)
-		local fade = ui.glow(ui.box(cb, "glow", 0, 0, (w - 80) * 0.7, 44, V4(1, 0.85, 0.4, 0.22)))
-		ui.pulse(fade, 1.04, 0.55)
-		ui.label(cb, i18n.t("CHEST_BOOST_FMT", { n = data.chest_boost.cut }), 24, 1, 20, ui.GOLD, w - 200)
-		y = y - 60
 	end
 	if data.speed_tip then
 		ui.label(p, i18n.t("SPEED_TIP"), 0, y - 2, 16, ui.DIM, w - 70)
@@ -514,12 +504,13 @@ B.card = function(app, root, data)
 	local art = ui.icon(card, sq.sprite, 0, 8, card_w * 0.82, c.unlocked and ui.WHITE or V4(0.08, 0.09, 0.14, 0.92))
 	ui.bob(art, 5, 1)
 	ui.box(card, ui.GEM_SPRITE[sq.color], -card_w / 2 + 24, card_h / 2 - 24, 34, 34)
-	local tag = i18n.t("RARITY_" .. sq.rarity) .. (c.unlocked and ("  |  " .. i18n.t("LVL_FMT", { n = lvl })) or "")
+	local cls_str = sq.class and ("  |  " .. i18n.t("CLASS_" .. sq.class)) or ""
+	local tag = i18n.t("RARITY_" .. sq.rarity) .. cls_str .. (c.unlocked and ("  |  " .. i18n.t("LVL_FMT", { n = lvl })) or "")
 	if land then
-		ui.label(p, tag, card_x, card_y - card_h / 2 - 26, 22, rar, card_w + 40)
+		ui.label(p, tag, card_x, card_y - card_h / 2 - 26, 20, rar, card_w + 40)
 		ui.label(p, i18n.t("SLOT_" .. sq.color), card_x, card_y - card_h / 2 - 58, 17, ui.DIM, card_w + 40)
 	else
-		ui.label(p, tag, 0, h / 2 - 76, 22, rar, w - 120)
+		ui.label(p, tag, 0, h / 2 - 76, 20, rar, w - 120)
 	end
 
 	-- Stats (green +N = what the next level gives)
@@ -536,15 +527,13 @@ B.card = function(app, root, data)
 		ui.label(p, i18n.t("TRAIT_" .. sq.trait), col_cx, y - 12, 18, ui.GREEN, col_w)
 		y = y - 34
 	end
-	if sq.skill and sq.runes then
+	if sq.skill then
 		local sk = ui.slice(p, "panel_dark", col_cx, y - 44, col_w, 86, ui.WHITE, 16)
-		local rx = -col_w / 2 + 34
-		for k = 1, 2 do
-			ui.box(sk, "rune_bg", rx + (k - 1) * 40, 0, 38, 38)
-			ui.box(sk, ui.GEM_SPRITE[sq.runes[k]], rx + (k - 1) * 40, 0, 28, 28)
-		end
-		ui.label(sk, i18n.t("SK_" .. sq.skill.id), -col_w / 2 + 92, 14, 19, ui.DIAMOND, col_w - 110, { pivot = gui.PIVOT_W })
-		ui.label(sk, i18n.t("RUNE_HINT"), -col_w / 2 + 92, -16, 15, ui.DIM, col_w - 110, { pivot = gui.PIVOT_W })
+		local rx = -col_w / 2 + 42
+		ui.box(sk, "rune_bg", rx, 0, 48, 48)
+		ui.box(sk, ui.gem_sprite(sq.color), rx, 0, 36, 36)
+		ui.label(sk, i18n.t("SK_" .. sq.skill.id), -col_w / 2 + 80, 14, 19, ui.DIAMOND, col_w - 96, { pivot = gui.PIVOT_W })
+		ui.label(sk, i18n.t("SKILL_CHARGE_HINT", { n = squads.skill_cost(sq.id) }), -col_w / 2 + 80, -16, 15, ui.DIM, col_w - 96, { pivot = gui.PIVOT_W })
 		y = y - 98
 	end
 
@@ -669,31 +658,24 @@ B.new_squad = function(app, root, data)
 	ui.text(tag, i18n.t("NEW"), 0, 2, 15, ui.WHITE)
 	ui.pulse(tag, 1.12, 0.42)
 	ui.label(p, i18n.t("SQ_" .. sq.id), 0, cy - card_h / 2 - 28, 30, rar, w - 60)
-	ui.label(p, i18n.t("RARITY_" .. sq.rarity) .. "  |  " .. i18n.t("LVL_FMT", { n = 1 }), 0, cy - card_h / 2 - 62, 19, ui.BONE, w - 60)
+	local cls_str = sq.class and ("  |  " .. i18n.t("CLASS_" .. sq.class)) or ""
+	ui.label(p, i18n.t("RARITY_" .. sq.rarity) .. cls_str .. "  |  " .. i18n.t("LVL_FMT", { n = 1 }), 0, cy - card_h / 2 - 62, 18, ui.BONE, w - 60)
 	local y = cy - card_h / 2 - 118
-	if sq.skill and sq.runes then
+	if sq.skill then
 		local sk = ui.slice(p, "panel_dark", 0, y, w - 70, 92, ui.WHITE, 16)
-		local rx = -w / 2 + 70
-		local rune_nodes = {}
-		for k = 1, 2 do
-			ui.box(sk, "rune_bg", rx + (k - 1) * 44, 0, 42, 42)
-			local gem = ui.box(sk, ui.GEM_SPRITE[sq.runes[k]], rx + (k - 1) * 44, 0, 30, 30)
-			gui.set_alpha(gem, 0.35)
-			rune_nodes[k] = gem
-		end
-		ui.label(sk, i18n.t("SK_" .. sq.skill.id), -w / 2 + 120, 15, 19, ui.DIAMOND, w - 220, { pivot = gui.PIVOT_W })
-		ui.label(sk, i18n.t("RUNE_HINT"), -w / 2 + 120, -17, 15, ui.DIM, w - 220, { pivot = gui.PIVOT_W })
-		-- Skill demo: light both runes, then flash the skill name.
-		for k = 1, 2 do
-			ui.after(0.45 + k * 0.28, function()
-				gui.set_alpha(rune_nodes[k], 1)
-				local gx = rx + (k - 1) * 44
-				ui.ring(sk, gx, 0, 90, ui.GEM_COLOR[sq.runes[k]] or ui.GOLD, 0.35)
-				ui.burst(sk, gx, 0, 7, ui.GEM_COLOR[sq.runes[k]] or ui.GOLD, 55, 18)
-				audio.play("star", 0.7, 1.0 + k * 0.1)
-			end)
-		end
-		ui.after(1.15, function()
+		local rx = -w / 2 + 76
+		ui.box(sk, "rune_bg", rx, 0, 48, 48)
+		local gem = ui.box(sk, ui.gem_sprite(sq.color), rx, 0, 36, 36)
+		gui.set_alpha(gem, 0.5)
+		ui.label(sk, i18n.t("SK_" .. sq.skill.id), -w / 2 + 114, 15, 19, ui.DIAMOND, w - 214, { pivot = gui.PIVOT_W })
+		ui.label(sk, i18n.t("SKILL_CHARGE_HINT", { n = squads.skill_cost(sq.id) }), -w / 2 + 114, -17, 15, ui.DIM, w - 214, { pivot = gui.PIVOT_W })
+		ui.after(0.45, function()
+			gui.set_alpha(gem, 1)
+			ui.ring(sk, rx, 0, 96, ui.GEM_COLOR[sq.color] or ui.GOLD, 0.35)
+			ui.burst(sk, rx, 0, 8, ui.GEM_COLOR[sq.color] or ui.GOLD, 55, 18)
+			audio.play("star", 0.7, 1.1)
+		end)
+		ui.after(0.95, function()
 			ui.banner(p, i18n.t("SKILL_TAG"), 0, y + 84, 34, ui.GOLD, 0.6)
 			ui.ring(p, 0, y, 260, ui.GOLD, 0.45)
 			ui.flash(p, w, h, V4(1, 0.85, 0.4, 0.16), 0.3)
@@ -749,7 +731,7 @@ end
 B.stage = function(app, root, data)
 	local stg = campaign.get_stage(data.id)
 	local biome = campaign.BIOMES[stg.zone]
-	local p, w, h = panel(root, app, 600, 740, i18n.t("STAGE_FMT", { n = stg.id }))
+	local p, w, h = panel(root, app, 600, 740 + (stg.boss_mod and 46 or 0), i18n.t("STAGE_FMT", { n = stg.id }))
 	close_btn(app, p, w, h)
 	local top = h / 2 - 70
 	ui.label(p, i18n.t(biome.name_key), 0, top - 10, 20, ui.hex(biome.tint), w - 80)
@@ -779,7 +761,12 @@ B.stage = function(app, root, data)
 	if stg.waves then
 		local wp = ui.slice(p, "card_epic", 0, y, 280, 34, ui.WHITE, 12)
 		ui.text(wp, i18n.t("WAVES_FMT", { n = #stg.waves }), 0, 2, 19, ui.WHITE)
-		y = y - 44
+		y = y - 42
+	end
+	if stg.boss_mod then
+		local mp = ui.slice(p, "card_rare", 0, y - 4, w - 70, 44, ui.WHITE, 12)
+		ui.label(mp, i18n.t("BOSS_MOD_" .. stg.boss_mod) .. ": " .. i18n.t("BOSS_MODD_" .. stg.boss_mod), 0, 1, 15, ui.GOLD, w - 90)
+		y = y - 50
 	end
 	local lvl = campaign.expected_build(stg.id)
 	ui.label(p, i18n.t("RECOMMENDED", { n = lvl }), 0, y, 18, ui.DIM, w - 60)
@@ -807,7 +794,7 @@ end
 B.trial = function(app, root)
 	local boss = progress.trial_boss()
 	local biome = campaign.BIOMES[boss.biome]
-	local p, w, h = panel(root, app, 600, 720, i18n.t("TRIAL"))
+	local p, w, h = panel(root, app, 600, 720 + (boss.boss_mod and 46 or 0), i18n.t("TRIAL"))
 	close_btn(app, p, w, h)
 	local top = h / 2 - 70
 	ui.label(p, i18n.t("TRIAL_SUB"), 0, top - 10, 19, ui.DIM, w - 80, { lines = 2 })
@@ -829,7 +816,12 @@ B.trial = function(app, root)
 	ui.text(p, tostring(boss.hp), -96, y, 24, ui.BONE)
 	ui.box(p, "icon_move_orb", 40, y, 30, 30)
 	ui.text(p, i18n.t("MOVES_FMT", { n = boss.moves }), 120, y, 22, ui.BONE)
-	y = y - 66
+	y = y - (boss.boss_mod and 44 or 66)
+	if boss.boss_mod then
+		local mp = ui.slice(p, "card_rare", 0, y, w - 70, 42, ui.WHITE, 12)
+		ui.label(mp, i18n.t("BOSS_MOD_" .. boss.boss_mod) .. ": " .. i18n.t("BOSS_MODD_" .. boss.boss_mod), 0, 1, 15, ui.GOLD, w - 90)
+		y = y - 54
+	end
 	-- Reward preview: the streak raises diamonds; every 3rd day in a row pays a royal chest.
 	local next_streak = progress.trial_streak() + 1
 	local dia = boss.diamonds + math.min(next_streak - 1, 6) * 2

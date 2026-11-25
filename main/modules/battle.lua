@@ -7,8 +7,10 @@ local rng = require "main.modules.rng"
 
 local M = {}
 
-local function build_fighter_squads(slot_defs)
+local function build_fighter_squads(slot_defs, syn)
 	local out = {}
+	local atk_m = syn and syn.atk_mult or 1
+	local sk_m = syn and syn.skill_mult or 1
 	for _, col in ipairs(config.ATTACK_COLORS) do
 		local def = slot_defs[col]
 		local info = squads.get(def.id)
@@ -16,16 +18,18 @@ local function build_fighter_squads(slot_defs)
 		out[col] = {
 			id = def.id,
 			color = col,
+			class = info and info.class or "warrior",
 			level = lvl,
-			power = squads.power(def.id, lvl),
-			skill_power = squads.skill_power(def.id, lvl),
+			power = math.max(1, math.floor(squads.power(def.id, lvl) * atk_m + 0.5)),
+			skill_power = math.max(1, math.floor(squads.skill_power(def.id, lvl) * sk_m + 0.5)),
 			trait = info and info.trait or "none",
 			sprite = info and info.sprite or "squad_red_militia",
 			style = info and info.style or "melee",
 			fx = info and info.fx or "fx_slash",
 			units = info and info.units or 1,
 			runes = info and info.runes or { col, col },
-			rune_filled = { false, false },
+			skill_charge = 0,
+			skill_max = squads.skill_cost(def.id),
 			skill = info and info.skill,
 		}
 	end
@@ -43,7 +47,9 @@ function M.new(opts)
 			if not placed and board.place_special(b, p[1], p[2], "bomb") then placed = true end
 		end
 	end
-	local p_hp = opts.player_hp or config.BASE_HP
+	local p_syn = squads.synergy(opts.player_squads)
+	local e_syn = squads.synergy(e_squads)
+	local p_hp = opts.player_hp or math.floor(config.BASE_HP * (p_syn.hp_mult or 1) + 0.5)
 	local waves = opts.waves
 	local first = waves and waves[1] or nil
 	local e_hp = first and first.hp or opts.enemy_hp or 60
@@ -53,6 +59,7 @@ function M.new(opts)
 		rng = r,
 		board = b,
 		board_cfg = opts.board_cfg,
+		boss_mod = opts.boss_mod,
 		arena = opts.arena or "arena_bg",
 		mode = opts.mode or "campaign",
 		stage_id = opts.stage_id or 1,
@@ -92,12 +99,13 @@ function M.new(opts)
 			hp = p_hp,
 			max_hp = p_hp,
 			shield = 0,
-			max_shield = math.floor(p_hp * config.SHIELD_CAP_RATIO * (relics.iron_skin and 1.25 or 1)),
+			max_shield = math.floor(p_hp * config.SHIELD_CAP_RATIO * (relics.iron_skin and 1.25 or 1) * (p_syn.shield_mult or 1)),
 			moves_left = opts.player_moves or config.START_MOVES,
 			max_moves = opts.player_moves or config.START_MOVES,
 			heal_power = opts.heal_power or math.floor(p_hp * config.HEAL_RATIO + 0.5),
-			shield_power = opts.shield_power or math.floor(p_hp * config.SHIELD_RATIO + 0.5),
-			squads = build_fighter_squads(opts.player_squads),
+			shield_power = math.floor((opts.shield_power or math.floor(p_hp * config.SHIELD_RATIO + 0.5)) * (p_syn.shield_mult or 1) + 0.5),
+			synergy = p_syn,
+			squads = build_fighter_squads(opts.player_squads, p_syn),
 			statuses = { burn = nil, poison = nil, freeze = 0 },
 		},
 		enemy = {
@@ -115,7 +123,8 @@ function M.new(opts)
 			elite = opts.enemy_elite == true,
 			heal_power = math.max(6, math.floor(e_hp * config.HEAL_RATIO + 0.5)),
 			shield_power = math.max(6, math.floor(e_hp * config.SHIELD_RATIO + 0.5)),
-			squads = build_fighter_squads(e_squads),
+			synergy = e_syn,
+			squads = build_fighter_squads(e_squads, nil),
 			statuses = { burn = nil, poison = nil, freeze = 0 },
 		},
 	}
@@ -193,7 +202,7 @@ local function next_wave(s)
 	s.enemy.shield = 0
 	s.enemy.moves_left = w.moves
 	s.enemy.max_moves = w.moves
-	if w.squads then s.enemy.squads = build_fighter_squads(w.squads) end
+	if w.squads then s.enemy.squads = build_fighter_squads(w.squads, nil) end
 	s.enemy.statuses = { burn = nil, poison = nil, freeze = 0 }
 	-- Reinforcements arrive; the board (and every prepared special) stays untouched.
 	local heal = math.min(s.player.max_hp - s.player.hp, math.floor(s.player.max_hp * 0.05))
@@ -316,14 +325,9 @@ local function trigger_skill(s, actor, target, who, col, sq)
 		for _, oc in ipairs(config.ATTACK_COLORS) do
 			if oc ~= col then
 				local osq = actor.squads[oc]
-				if osq and osq.rune_filled then
-					for slot = 1, 2 do
-						if not osq.rune_filled[slot] then
-							osq.rune_filled[slot] = true
-							push(s, { kind = "rune", who = who, color = oc, slot = slot, rune_color = osq.runes and osq.runes[slot] or oc })
-							break
-						end
-					end
+				if osq and osq.skill_max then
+					osq.skill_charge = math.min(osq.skill_max, (osq.skill_charge or 0) + 3)
+					push(s, { kind = "charge", who = who, color = oc, charge = osq.skill_charge, max = osq.skill_max })
 				end
 			end
 		end
@@ -343,29 +347,20 @@ local function trigger_skill(s, actor, target, who, col, sq)
 	end
 end
 
-local function charge_runes(s, actor, target, who, col_counts)
-	for _, sq_col in ipairs(config.ATTACK_COLORS) do
-		local sq = actor.squads[sq_col]
-		if sq and sq.runes and sq.skill and target.hp > 0 then
-			for gem_col, cnt in pairs(col_counts) do
-				if cnt > 0 then
-					local fills = cnt >= 5 and 2 or 1
-					for _ = 1, fills do
-						for slot = 1, 2 do
-							if not sq.rune_filled[slot] and sq.runes[slot] == gem_col then
-								sq.rune_filled[slot] = true
-								push(s, { kind = "rune", who = who, color = sq_col, slot = slot, rune_color = gem_col })
-								break
-							end
-						end
-						if sq.rune_filled[1] and sq.rune_filled[2] then
-							sq.rune_filled[1] = false
-							sq.rune_filled[2] = false
-							trigger_skill(s, actor, target, who, sq_col, sq)
-							if target.hp <= 0 then return end
-						end
-					end
-				end
+-- Matching/blasting blocks of a squad's own colour charges that squad's Hero Skill.
+local function charge_skills(s, actor, target, who, col_counts)
+	local bonus = (actor.synergy and actor.synergy.charge_bonus) or 0
+	for _, col in ipairs(config.ATTACK_COLORS) do
+		local cnt = col_counts[col] or 0
+		local sq = actor.squads[col]
+		if cnt > 0 and sq and sq.skill and target.hp > 0 then
+			local mx = sq.skill_max or 8
+			sq.skill_charge = (sq.skill_charge or 0) + cnt + bonus
+			push(s, { kind = "charge", who = who, color = col, charge = math.min(mx, sq.skill_charge), max = mx })
+			while sq.skill_charge >= mx and target.hp > 0 do
+				sq.skill_charge = sq.skill_charge - mx
+				trigger_skill(s, actor, target, who, col, sq)
+				if target.hp <= 0 then return end
 			end
 		end
 	end
@@ -471,8 +466,8 @@ local function apply_cascade_effects(s, actor, target, who, steps)
 			end
 		end
 
-		-- Feed crystal runes across all 3 squads & trigger Special Skills when 2/2 ready
-		charge_runes(s, actor, target, who, step.counts)
+		-- Feed matching-colour Hero Skill meters & trigger Special Skills when full
+		charge_skills(s, actor, target, who, step.counts)
 		if step.stones_broken and #step.stones_broken > 0 then
 			local g = math.min(actor.max_shield - actor.shield, 4 * #step.stones_broken)
 			if g > 0 then
@@ -649,15 +644,52 @@ function M.step_enemy(s)
 				if cu then push(s, { kind = "board_curse", cells = { cu } }) end
 			end
 		end
-		-- Bosses and elites actively plant 1-2 three-move bombs on their turn.
-		if s.status == "play" and (s.enemy.boss or s.enemy.elite) then
-			local planted = {}
-			local n = s.enemy.boss and 2 or 1
-			for _ = 1, n do
-				local cu = board.spawn_curse(s.board, s.rng)
-				if cu then planted[#planted + 1] = cu end
+		-- Boss special field conditions (or default elite curse bombs).
+		if s.status == "play" then
+			local mod = s.boss_mod
+			if mod == "stone_wall" then
+				if s.turn_num % 2 == 1 then
+					local stc = board.stone_random(s.board, s.rng, 1)
+					if #stc > 0 then push(s, { kind = "board_stone", cells = stc, boss = true }) end
+				end
+			elseif mod == "frost_aura" then
+				local fr = board.freeze_random(s.board, s.rng, 2)
+				if #fr > 0 then push(s, { kind = "board_freeze", cells = fr, boss = true }) end
+			elseif mod == "ash_bombs" then
+				local planted = {}
+				for _ = 1, 2 do
+					local cu = board.spawn_curse(s.board, s.rng)
+					if cu then planted[#planted + 1] = cu end
+				end
+				if #planted > 0 then push(s, { kind = "board_curse", cells = planted, boss = true }) end
+			elseif mod == "void_chains" then
+				local ch = board.chain_random(s.board, s.rng, 2)
+				if #ch > 0 then push(s, { kind = "board_chain", cells = ch, boss = true }) end
+			elseif mod == "overlord_chaos" then
+				local phase = s.turn_num % 3
+				if phase == 1 then
+					local fr = board.freeze_random(s.board, s.rng, 2)
+					if #fr > 0 then push(s, { kind = "board_freeze", cells = fr, boss = true }) end
+				elseif phase == 2 then
+					local ch = board.chain_random(s.board, s.rng, 2)
+					if #ch > 0 then push(s, { kind = "board_chain", cells = ch, boss = true }) end
+				else
+					local planted = {}
+					for _ = 1, 2 do
+						local cu = board.spawn_curse(s.board, s.rng)
+						if cu then planted[#planted + 1] = cu end
+					end
+					if #planted > 0 then push(s, { kind = "board_curse", cells = planted, boss = true }) end
+				end
+			elseif s.enemy.boss or s.enemy.elite then
+				local planted = {}
+				local n = s.enemy.boss and 2 or 1
+				for _ = 1, n do
+					local cu = board.spawn_curse(s.board, s.rng)
+					if cu then planted[#planted + 1] = cu end
+				end
+				if #planted > 0 then push(s, { kind = "board_curse", cells = planted, boss = s.enemy.boss }) end
 			end
-			if #planted > 0 then push(s, { kind = "board_curse", cells = planted, boss = true }) end
 		end
 	end
 	return true
