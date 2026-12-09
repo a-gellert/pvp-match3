@@ -130,12 +130,12 @@
         :code
       ]
       [
-        "/main/assets/game.atlas"
-        :scene
-      ]
-      [
         "/game.project"
         :form
+      ]
+      [
+        "/main/assets/game.atlas"
+        :scene
       ]
     ]
   }
