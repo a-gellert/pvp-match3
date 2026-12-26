@@ -1,5 +1,6 @@
--- Campaign map tab: Druid scroll with a winding path of 30 stage medallions across 5 biomes,
--- stars per stage, boss portraits, current-stage pulse and a star-chest progress header.
+-- Campaign map tab: Druid scroll with a winding path of stage medallions across the regions, stars per stage,
+-- boss portraits, current-stage pulse, a star-chest header and the normal / heroic switch.
+-- Only the reached regions and the next one are drawn.
 local ui = require "main.gui.ui"
 local campaign = require "main.modules.campaign"
 local progress = require "main.modules.progress"
@@ -54,37 +55,52 @@ function M.build(app, parent, R)
 	local cx = R.cx
 	star_header(app, parent, cx, R.y1 - 50, w)
 
-	local view_h = R.y1 - 104 - R.y0
+	local heroic = app.map_heroic == true and progress.heroic_unlocked()
+	local head = 104
+	if progress.heroic_unlocked() then
+		head = 176
+		local bw = (w - 16) / 2
+		for i, mode in ipairs({ false, true }) do
+			local active = heroic == mode
+			ui.btn(parent, active and (mode and "btn_crimson" or "btn_gold") or "btn_dark", cx + (i - 1.5) * (bw + 16), R.y1 - 136, bw, 62,
+				i18n.t(mode and "MODE_HEROIC" or "MODE_NORMAL"), 22, function()
+					if active then return end
+					app.map_heroic = mode
+					ui.close_layer("screen")
+					ui.forget_scrolls()
+					app.rebuild()
+				end, { icon = mode and "icon_fire" or "icon_map", icon_size = 36, id = mode and "map_heroic" or "map_normal" })
+		end
+	end
+	local view_h = R.y1 - head - R.y0
 	local sc = ui.scroll(parent, cx, R.y0 + view_h / 2, R.w, view_h)
 	local content = sc.content
 	local amp = math.min(w * 0.3, 260)
-	local unlocked_max = d.max_stage_unlocked or 1
+	-- heroic stages open region by region: the frontier may be closed until the normal boss falls
+	local unlocked_max = heroic and #d.heroic + (progress.heroic_open(#d.heroic + 1) and 1 or 0) or d.max_stage_unlocked or 1
+	local frontier = math.min(campaign.COUNT, heroic and #d.heroic + 1 or unlocked_max)
+	local shown = math.min(campaign.COUNT, (math.ceil(frontier / campaign.STAGES_PER_BIOME) + 1) * campaign.STAGES_PER_BIOME)
 
 	local y = -40
-	local positions = {}
+	local positions, banners = {}, {}
 	local cur_y = 0
-	for n = 1, campaign.COUNT do
+	for n = 1, shown do
 		local stg = campaign.get_stage(n)
 		local biome = campaign.BIOMES[stg.zone]
 		if (n - 1) % campaign.STAGES_PER_BIOME == 0 then
 			-- Biome banner
 			y = y - 60
-			local locked_biome = n > unlocked_max
-			local ban = ui.slice(content, "panel_stone", 0, y, math.min(w - 20, 640), 86, locked_biome and V4(0.6, 0.6, 0.7, 1) or ui.WHITE, 22)
-			local strip = ui.box(ban, "arena_bg", 0, 0, math.min(w - 20, 640) - 18, 68, ui.hex(biome.tint))
-			gui.set_alpha(strip, locked_biome and 0.25 or 0.55)
-			ui.label(ban, i18n.t(biome.name_key), 0, 10, 28, locked_biome and ui.DIM or ui.hex(biome.tint), 520)
-			ui.label(ban, i18n.t("STAGES_RANGE", { a = n, b = n + campaign.STAGES_PER_BIOME - 1 }), 0, -22, 16, ui.BONE, 400)
+			banners[#banners + 1] = { n = n, y = y, biome = biome }
 			y = y - BIOME_GAP + 20
 		end
 		local x = math.sin(n * 0.95) * amp
 		positions[n] = { x = x, y = y }
-		if n == math.min(unlocked_max, campaign.COUNT) then cur_y = y end
+		if n == frontier then cur_y = y end
 		y = y - GAP
 	end
 
 	-- Path dots between nodes
-	for n = 1, campaign.COUNT - 1 do
+	for n = 1, shown - 1 do
 		local a, b = positions[n], positions[n + 1]
 		local reached = n + 1 <= unlocked_max
 		local col = reached and ui.hex(campaign.BIOMES[campaign.get_stage(n + 1).zone].path) or V4(0.3, 0.33, 0.42, 0.8)
@@ -94,12 +110,22 @@ function M.build(app, parent, R)
 		end
 	end
 
+	-- Region names over the path
+	for _, b in ipairs(banners) do
+		local locked_biome = b.n > unlocked_max
+		local ban = ui.slice(content, "panel_stone", 0, b.y, math.min(w - 20, 640), 86, locked_biome and V4(0.6, 0.6, 0.7, 1) or ui.WHITE, 22)
+		local strip = ui.box(ban, "arena_bg", 0, 0, math.min(w - 20, 640) - 18, 68, ui.hex(b.biome.tint))
+		gui.set_alpha(strip, locked_biome and 0.25 or 0.55)
+		ui.label(ban, i18n.t(b.biome.name_key), 0, 10, 28, locked_biome and ui.DIM or ui.hex(b.biome.tint), 520)
+		ui.label(ban, i18n.t("STAGES_RANGE", { a = b.n, b = b.n + campaign.STAGES_PER_BIOME - 1 }), 0, -22, 16, ui.BONE, 400)
+	end
+
 	-- Stage medallions
-	for n = 1, campaign.COUNT do
+	for n = 1, shown do
 		local stg = campaign.get_stage(n)
 		local p = positions[n]
 		local unlocked = n <= unlocked_max
-		local current = n == unlocked_max
+		local current = n == unlocked_max and (heroic and n > #d.heroic or not heroic)
 		local size = stg.boss and 128 or 104
 		local tint = unlocked and ui.hex(campaign.BIOMES[stg.zone].path) or V4(0.4, 0.42, 0.5, 1)
 		if current then
@@ -121,7 +147,7 @@ function M.build(app, parent, R)
 		if not unlocked then
 			ui.box(node, "icon_lock", size * 0.3, -size * 0.28, 30, 30)
 		else
-			local stars = progress.stage_stars(n)
+			local stars = heroic and (d.heroic[n] or 0) or progress.stage_stars(n)
 			for k = 1, 3 do
 				local sx = (k - 2) * 30
 				local sy = -size / 2 - 6 + (k == 2 and -6 or 0)
@@ -135,15 +161,18 @@ function M.build(app, parent, R)
 			gui.animate(hand, "position.x", p.x + size * 0.62, gui.EASING_INOUTSINE, 0.45, 0, nil, gui.PLAYBACK_LOOP_PINGPONG)
 		end
 		if unlocked then
-			ui.button(node, function() app.open_popup("stage", { id = n }) end)
+			ui.button(node, function() app.open_popup("stage", { id = n, heroic = heroic or nil }) end, { id = "stage" .. n })
 		else
 			ui.button(node, function()
 				audio.play("blocked")
-				ui.float_text(app.hub_fx, i18n.t("STAGE_LOCKED"), R.cx, R.cy, 24, ui.DIM, 30)
+				ui.toast(app, i18n.t(heroic and n == #d.heroic + 1 and "HEROIC_LOCKED" or "STAGE_LOCKED"))
 			end, { silent = true })
 		end
 	end
 
+	if shown < campaign.COUNT then
+		ui.label(content, i18n.t("MAP_MORE", { n = (campaign.COUNT - shown) / campaign.STAGES_PER_BIOME }), 0, y, 20, ui.DIM, w - 60)
+	end
 	local total_h = -y + 60
 	sc.set_height(total_h)
 	-- Focus the current stage

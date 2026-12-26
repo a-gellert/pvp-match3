@@ -1,0 +1,42 @@
+[
+ {
+  "name": "home",
+  "steps": "ready;wait:1.5;shot:1_home",
+  "cfg": "pvp.autoplay=0"
+ },
+ {
+  "name": "battle",
+  "steps": "ready;wait:1.5;tap:battle;wait:4;shot:2_battle",
+  "cfg": "pvp.autoplay=0"
+ },
+ {
+  "name": "squads",
+  "steps": "ready;wait:1.5;tap:tab_cards;wait:1.5;shot:3_squads",
+  "cfg": "pvp.autoplay=0"
+ },
+ {
+  "name": "map",
+  "steps": "ready;wait:1.5;tap:tab_map;wait:1.5;shot:4_map",
+  "cfg": "pvp.autoplay=0"
+ },
+ {
+  "name": "tower",
+  "steps": "ready;wait:1.5;tap:tab_tower;wait:1.5;shot:5_tower",
+  "cfg": "pvp.autoplay=0"
+ },
+ {
+  "name": "pass",
+  "steps": "ready;wait:1.5;tap:pass;wait:1.5;shot:6_pass",
+  "cfg": "pvp.autoplay=0"
+ },
+ {
+  "name": "chest",
+  "steps": "ready;wait:1.5;tap:chest3;wait:4.5;shot:7_chest",
+  "cfg": "pvp.autoplay=0"
+ },
+ {
+  "name": "fight",
+  "steps": "ready;wait:1.5;tap:battle;wait:9;shot:8_fight_a;wait:1.3;shot:8_fight_b;wait:1.3;shot:8_fight_c;wait:1.3;shot:8_fight_d;wait:2.1;shot:8_fight_e",
+  "cfg": "pvp.autoplay=1"
+ }
+]

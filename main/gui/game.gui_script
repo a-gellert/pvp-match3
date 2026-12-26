@@ -1,4 +1,5 @@
--- App controller: screens (Battle / Hub tabs), popups + queue, Druid layers, Poki SDK and input.
+-- App controller: start-up (clock, cloud save, purchases), screens (Battle / Hub tabs), popups + queue,
+-- Druid layers, ads and input.
 
 -- gui.pick_node multiplies the input point by (window size / project display size) even with
 -- ADJUST_REFERENCE_DISABLED, while our nodes live in the virtual canvas. Wrap it so every hit test
@@ -20,7 +21,13 @@ local campaign = require "main.modules.campaign"
 local progress = require "main.modules.progress"
 local quests = require "main.modules.quests"
 local config = require "main.modules.config"
-local poki = require "main.modules.poki"
+local squads = require "main.modules.squads"
+local platform = require "main.modules.platform"
+local save = require "main.modules.save"
+local iap = require "main.modules.iap"
+local leaderboard = require "main.modules.leaderboard"
+local fights = require "main.modules.fights"
+local beacon = require "main.modules.beacon"
 local audio = require "main.modules.audio"
 local i18n = require "main.modules.i18n"
 local loader = require "main.modules.loader"
@@ -56,6 +63,8 @@ function app.rebuild(with_fade)
 	if app.screen == "battle" and app.session then
 		audio.set_music("battle")
 		battle_view.build(app, app.screen_layer)
+	elseif app.screen == "blank" then
+		ui.background(app.screen_layer, app.vw, app.vh, ui.hex("#3a4a8a"), false)
 	else
 		app.screen = "hub"
 		audio.set_music("hub")
@@ -67,6 +76,7 @@ function app.rebuild(with_fade)
 	end
 	ui.set_layer("screen")
 	if with_fade then fade_in_overlay() end
+	ui.raise_toast()
 end
 
 local function update_size()
@@ -87,6 +97,7 @@ function app.open_popup(kind, data)
 	ui.open_layer("popup")
 	popups.build(app, app.popup)
 	ui.set_layer("screen")
+	ui.raise_toast()
 end
 
 function app.close_popup(keep_queue)
@@ -133,7 +144,6 @@ end
 
 -- ---------------------------------------------------------------- navigation
 function app.show_hub(tab)
-	app.paused_gameplay = nil
 	app.pending_win = nil
 	app.screen = "hub"
 	app.session = nil
@@ -152,209 +162,83 @@ function app.set_tab(tab)
 	-- hub_view slides the new tab in from the side of the old one (no full-screen fade)
 	app.prev_tab = app.screen == "hub" and app.tab or nil
 	app.tab = tab
+	ui.hide_toast()
+	ui.close_layer("screen")
+	ui.forget_scrolls()
 	audio.play("whoosh", 0.5)
 	app.rebuild(app.prev_tab == nil)
 	app.prev_tab = nil
 end
 
--- Things that pop up when the player arrives in the hub.
--- Web flow: avoid modal spam on hub arrival; keep navigation direct.
+-- Things that pop up when the player arrives in the hub: only results he has not seen yet.
 function app.hub_entered()
-end
-
-local function battle_opts(base)
 	local d = progress.data
-	base.player_hp = base.player_hp or progress.hero_hp()
-	base.player_moves = d.max_moves
-	base.heal_power = progress.heal_power()
-	base.shield_power = progress.shield_power()
-	base.player_squads = progress.player_slots_for_battle()
-	base.boosters = d.boosters
-	return base
-end
-
-function app.start_campaign(stage_id, skip_break)
-	local function go()
-		local stg = campaign.get_stage(stage_id)
-		local d = progress.data
-		app.last_fight = { mode = "campaign", stage_id = stage_id }
-		app.session = battle.new(battle_opts({
-			mode = "campaign",
-			stage_id = stg.id,
-			waves = stg.waves,
-			arena = campaign.biome(stg.id).arena,
-			board_cfg = stg.board_cfg,
-			boss_mod = stg.boss_mod,
-			tutorial = stg.tutorial and not d.onboarding_done,
-			seed = os.time() + stg.id * 31,
-			enemy_name_key = stg.name_key,
-			enemy_face = stg.face,
-			enemy_hp = stg.hp,
-			enemy_moves = stg.moves,
-			enemy_diff = stg.diff,
-			enemy_boss = stg.boss,
-			enemy_elite = stg.diff >= 2,
-			enemy_squads = stg.squads,
-		}))
-		app.screen = "battle"
-		app.popup = nil
-		app.queue = {}
-		app.paused_gameplay = nil
-		app.rebuild(true)
-		poki.measure("battle", "campaign_" .. stg.id, "start")
+	if app.abandoned then
+		app.queue_popup("abandoned", app.abandoned)
+		app.abandoned = nil
 	end
-	if skip_break or config.VIDEO_MODE or not progress.data.onboarding_done then go() else poki.commercial_break((progress.data.stats.battles or 0) + 1, go) end
+	if progress.season_summary then
+		app.queue_popup("season", progress.season_summary)
+		progress.season_summary = nil
+	end
+	if app.restored then
+		app.queue_popup("purchase", { ids = app.restored, restored = true })
+		app.restored = nil
+	end
+	leaderboard.submit(d.max_prestige)
+	-- After the second boss the player knows the game well enough to rate it (the portal's own window).
+	if app.after_boss and (d.stats.bosses or 0) >= 2 and d.rate_asked == 0 and platform.rate_supported() then
+		d.rate_asked = 1
+		progress.save()
+		platform.rate()
+	end
+	app.after_boss = nil
 end
 
-function app.start_pvp_search()
-	local d = progress.data
-	local opp = campaign.pvp_opponent(d.prestige, os.time(), progress.player_power())
-	app.open_popup("pvp_search", { opp = opp })
-end
-
-function app.launch_pvp(opp)
+-- f: see main/modules/fights.lua
+function app.start_fight(f, skip_ad)
 	local d = progress.data
 	local function go()
-		app.last_fight = { mode = "pvp", opp = opp }
-		app.session = battle.new(battle_opts({
-			mode = "pvp",
-			stage_id = 0,
-			arena = opp.arena,
-			board_cfg = opp.board_cfg,
-			seed = os.time() + (d.prestige or 0),
-			enemy_name = opp.name,
-			enemy_face = opp.face,
-			enemy_hp = opp.hp,
-			enemy_moves = opp.moves,
-			enemy_diff = opp.diff,
-			enemy_elite = opp.diff >= 2,
-			enemy_squads = opp.squads,
-			tint = config.LEAGUES[config.league_index(d.prestige)].color,
-		}))
+		app.last_fight = f
+		app.session = battle.new(fights.battle_opts(f, os.time() + (d.stats.battles or 0) * 131))
 		app.screen = "battle"
+		ui.hide_toast() -- a message from the map must not cover the arena
 		app.popup = nil
 		app.queue = {}
-		app.paused_gameplay = nil
+		app.pending_loss = nil
+		if f.mode == "pvp" then progress.fight_started({ mode = "pvp" }) end
 		app.rebuild(true)
-		poki.measure("battle", "pvp", "start")
 	end
-	if config.VIDEO_MODE then go() else poki.commercial_break((d.stats.battles or 0) + 1, go) end
+	if skip_ad or config.VIDEO_MODE or not d.onboarding_done then go()
+	else platform.interstitial((d.stats.battles or 0) + 1, progress.no_ads(), go) end
 end
 
--- Daily Trial: today's boss (see campaign.trial_boss); retries are free, the reward is once a day.
-function app.start_trial()
-	local d = progress.data
-	local boss = progress.trial_boss()
-	local function go()
-		app.last_fight = { mode = "trial", opp = boss }
-		app.session = battle.new(battle_opts({
-			mode = "trial",
-			stage_id = 0,
-			arena = boss.arena,
-			board_cfg = boss.board_cfg,
-			boss_mod = boss.boss_mod,
-			seed = os.time() + 777,
-			enemy_name_key = boss.name_key,
-			enemy_face = boss.face,
-			enemy_hp = boss.hp,
-			enemy_moves = boss.moves,
-			enemy_diff = boss.diff,
-			enemy_boss = true,
-			enemy_squads = boss.squads,
-			tint = campaign.BIOMES[boss.biome].tint,
-		}))
-		app.screen = "battle"
-		app.popup = nil
-		app.queue = {}
-		app.paused_gameplay = nil
-		app.rebuild(true)
-		poki.measure("battle", "trial", "start")
-	end
-	if config.VIDEO_MODE then go() else poki.commercial_break((d.stats.battles or 0) + 1, go) end
-end
+function app.start_campaign(stage_id, skip_ad, heroic) app.start_fight(fights.campaign(stage_id, heroic), skip_ad) end
+function app.start_trial() app.start_fight(fights.trial()) end
+function app.start_abyss() app.start_fight(fights.abyss()) end
+function app.start_pvp_search() app.open_popup("pvp_search", { opp = fights.pvp(os.time()).opp }) end
+function app.launch_pvp(opp) app.start_fight(fights.pvp(nil, opp)) end
 
--- Endless Gauntlet: 5 fights with carried HP and a relic choice after every win.
-function app.start_survival()
-	local d = progress.data
+-- Gauntlet: 5 fights with carried HP and a relic choice after every win. pay: a run above the daily limit.
+function app.start_survival(pay)
 	if not progress.survival_active() or progress.survival_step() <= 0 or (progress.data.survival.hp or 0) <= 0 then
-		progress.survival_start()
+		if not progress.survival_start(pay) then app.show_hub("tower"); return end
 	end
-	local step = progress.survival_step()
-	local opp = campaign.gauntlet_enemy(step, progress.player_power(), os.time() + step * 37)
-	local function go()
-		app.last_fight = { mode = "survival", opp = opp, step = step }
-		app.session = battle.new(battle_opts({
-			mode = "survival",
-			stage_id = 0,
-			arena = opp.arena,
-			board_cfg = opp.board_cfg,
-			boss_mod = opp.boss_mod,
-			seed = os.time() + step * 53,
-			enemy_name_key = opp.name_key,
-			enemy_face = opp.face,
-			enemy_hp = opp.hp,
-			enemy_moves = opp.moves,
-			enemy_diff = opp.diff,
-			enemy_boss = opp.boss,
-			enemy_elite = opp.diff >= 2,
-			enemy_squads = opp.squads,
-			player_hp = progress.data.survival.hp,
-			relics = progress.data.survival.relics,
-			survival_step = step,
-			survival_total = config.SURVIVAL.battles,
-		}))
-		app.screen = "battle"
-		app.popup = nil
-		app.queue = {}
-		app.paused_gameplay = nil
-		app.rebuild(true)
-		poki.measure("battle", "survival", "start")
-	end
-	if config.VIDEO_MODE then go() else poki.commercial_break((d.stats.battles or 0) + 1, go) end
+	app.start_fight(fights.survival(os.time() + progress.survival_step() * 37))
 end
 
 -- ---------------------------------------------------------------- battle results
-local function persist_boosters(s)
-	for k, v in pairs(s.boosters) do progress.data.boosters[k] = v end
+-- Boosters are spent at once, not at the end of the fight: reloading the page does not bring them back.
+function app.boosters_changed()
+	for k, v in pairs(app.session.boosters) do progress.data.boosters[k] = v end
 	progress.save()
 end
 
-local function result_opts(won)
-	local s = app.session
-	local stg = s.mode == "campaign" and campaign.get_stage(s.stage_id) or app.last_fight.opp
-	return {
-		won = won,
-		is_pvp = s.mode == "pvp",
-		is_trial = s.mode == "trial",
-		diamonds = stg and stg.diamonds,
-		stage_id = s.mode == "campaign" and s.stage_id or nil,
-		gold = stg and stg.gold or 45,
-		chest = stg and stg.chest or "wood",
-		tutorial = s.tutorial,
-		stats = s.stats,
-		hp_ratio = battle.hp_ratio(s),
-	}
-end
-
 function app.finish_survival_win()
-	local s = app.session
-	local step = (app.last_fight and app.last_fight.step) or progress.survival_step()
-	local final = step >= config.SURVIVAL.battles
-	local opp = app.last_fight and app.last_fight.opp
-	local res = progress.apply_battle_result({
-		won = true,
-		is_survival = true,
-		gold = (opp and opp.gold or 80) + (final and config.SURVIVAL.gold or 0),
-		diamonds = final and config.SURVIVAL.diamonds or nil,
-		chest = final and config.SURVIVAL.chest or nil,
-		stats = s.stats,
-		hp_ratio = battle.hp_ratio(s),
-	})
-	res.stats = s.stats
-	res.is_survival = true
-	res.step = step
-	res.total = config.SURVIVAL.battles
-	poki.measure("battle", "survival", "win")
+	local s, f = app.session, app.last_fight
+	local final = f.step >= config.SURVIVAL.battles
+	local res = progress.apply_battle_result(fights.result(f, s, true))
+	res.stats, res.step, res.total = s.stats, f.step, config.SURVIVAL.battles
 	if final then
 		progress.survival_finish()
 		res.survival_complete = true
@@ -366,28 +250,30 @@ function app.finish_survival_win()
 		res.relic_choices = progress.propose_relics(config.SURVIVAL.relic_choices)
 		app.open_popup("relic", res)
 	end
+	save.flush()
 end
 
 function app.finish_survival_loss()
+	local res = progress.apply_battle_result(fights.result(app.last_fight, app.session, false))
 	progress.survival_fail()
+	save.flush()
 	app.pending_loss = nil
-	poki.measure("battle", "survival", "lose")
-	app.open_popup("lose", { gold = 0, prestige_delta = 0, can_revive = false, survival = true })
+	app.open_popup("lose", { gold = res.gold, prestige_delta = 0, can_revive = false, survival = true, reached = app.last_fight.step - 1 })
 end
 
 function app.on_battle_end(won)
-	app.paused_gameplay = nil
 	local s = app.session
 	if not s then return end
-	persist_boosters(s)
+	app.boosters_changed()
 	if s.mode == "survival" then
 		if won then app.finish_survival_win() else app.finish_survival_loss() end
 		return
 	end
 	if won then
-		local res = progress.apply_battle_result(result_opts(true))
+		local res = progress.apply_battle_result(fights.result(app.last_fight, s, true))
+		save.flush()
 		res.stats = s.stats
-		poki.measure("battle", s.mode, "win")
+		app.after_boss = res.first_clear and app.last_fight.opp.boss or app.after_boss
 		if res.unlocks and #res.unlocks > 0 then
 			-- Reveal the new story squad first, then the victory/reward panel.
 			app.pending_win = res
@@ -397,14 +283,13 @@ function app.on_battle_end(won)
 		end
 	else
 		-- Loss is applied only when the player leaves (a revive keeps the fight going).
-		local opts = result_opts(false)
-		local is_pvp = opts.is_pvp
+		local opts = fights.result(app.last_fight, s, false)
 		app.pending_loss = opts
-		poki.measure("battle", s.mode, "lose")
 		app.open_popup("lose", {
-			gold = math.floor(opts.gold * 0.25),
-			prestige_delta = opts.is_trial and 0 or -(is_pvp and config.PVP_PRESTIGE_LOSE or config.PRESTIGE_LOSE),
-			can_revive = not s.revived,
+			gold = math.floor((opts.gold or 40) * 0.25),
+			prestige_delta = progress.prestige_delta(false, s.mode),
+			can_revive = not s.revived and platform.rewarded_supported(),
+			weak_next = s.mode == "campaign" and opts.stage_id and progress.weaken_next(opts.stage_id, opts.heroic) or nil,
 		})
 	end
 end
@@ -413,6 +298,7 @@ function app.apply_pending_loss()
 	if app.pending_loss then
 		progress.apply_battle_result(app.pending_loss)
 		app.pending_loss = nil
+		save.flush()
 	end
 end
 
@@ -438,80 +324,104 @@ end
 function app.retry_battle()
 	app.apply_pending_loss()
 	app.close_popup(true)
-	if not app.last_fight then app.show_hub(); return end
-	if app.last_fight.mode == "pvp" then
-		app.start_pvp_search()
-	elseif app.last_fight.mode == "trial" then
-		app.start_trial()
-	elseif app.last_fight.mode == "survival" then
-		app.start_survival()
-	else
-		app.start_campaign(app.last_fight.stage_id)
-	end
+	local f = app.last_fight
+	if not f then app.show_hub(); return end
+	if f.mode == "pvp" then app.start_pvp_search()
+	elseif f.mode == "trial" then app.start_trial()
+	elseif f.mode == "abyss" then app.start_abyss()
+	elseif f.mode == "survival" then app.show_hub("tower")
+	else app.start_campaign(f.stage_id, false, f.heroic) end
 end
 
-function app.next_stage(stage_id)
-	local nxt
-	if stage_id then
-		nxt = math.min(campaign.COUNT, stage_id + 1)
-	else
-		nxt = math.min(campaign.COUNT, (progress.data.max_stage_unlocked or 1))
-	end
+function app.next_stage(stage_id, heroic)
 	app.close_popup(true)
-	app.start_campaign(nxt, not progress.data.onboarding_done)
+	if heroic then
+		local n = #progress.data.heroic + 1
+		if n > campaign.COUNT or not progress.heroic_open(n) then app.show_hub("map") else app.start_campaign(n, false, true) end
+		return
+	end
+	app.start_campaign(math.min(campaign.COUNT, (stage_id or (progress.data.max_stage_unlocked or 1) - 1) + 1), not progress.data.onboarding_done)
 end
 
 -- ---------------------------------------------------------------- rewarded ads
+-- No reward: say so and leave the player where he was.
+local function ad_failed()
+	ui.toast(app, i18n.t("AD_FAILED"))
+end
+
 function app.reward_double_gold(data)
-	poki.rewarded("medium", function(ok)
-		if ok and not data.doubled then
-			data.doubled = true
-			progress.data.gold = progress.data.gold + (data.gold or 0)
-			data.gold = (data.gold or 0) * 2
-			progress.save()
-			app.open_popup("win", data)
-		end
+	platform.rewarded("double_gold", function(ok)
+		if not ok then ad_failed(); return end
+		if data.doubled then return end
+		data.doubled = true
+		progress.data.gold = progress.data.gold + (data.gold or 0)
+		data.gold = (data.gold or 0) * 2
+		progress.save()
+		save.flush()
+		app.open_popup("win", data)
 	end)
 end
 
 function app.reward_second_chance()
-	poki.rewarded("medium", function(ok)
-		if ok and app.session and battle.revive_player(app.session) then
+	platform.rewarded("revive", function(ok)
+		if not ok then ad_failed(); return end
+		if app.session and battle.revive_player(app.session) then
 			app.pending_loss = nil
 			app.close_popup(true)
 			app.rebuild()
-			poki.gameplay_start()
 		end
 	end)
 end
 
 function app.buy_booster_ad(kind)
-	poki.rewarded("small", function(ok)
-		if ok and app.session then
+	if not platform.rewarded_supported() then ui.toast(app, i18n.t("BOOSTER_EMPTY")); return end
+	platform.rewarded("booster", function(ok)
+		if not ok then ad_failed(); return end
+		if app.session then
 			app.session.boosters[kind] = (app.session.boosters[kind] or 0) + 1
-			progress.data.boosters[kind] = app.session.boosters[kind]
-			progress.save()
+			app.boosters_changed()
 			battle_view.refresh_hud()
+		end
+	end)
+end
+
+function app.reward_diamonds()
+	platform.rewarded("diamonds", function(ok)
+		if not ok then ad_failed(); return end
+		if progress.claim_ad_diamonds() then
+			audio.play("coin")
+			save.flush()
+			app.rebuild()
+		end
+	end)
+end
+
+function app.reward_gauntlet_run()
+	platform.rewarded("gauntlet", function(ok)
+		if not ok then ad_failed(); return end
+		if progress.survival_add_ad_run() then app.start_survival() end
+	end)
+end
+
+-- ---------------------------------------------------------------- purchases
+function app.buy_product(id)
+	iap.buy(id, function(status)
+		if status == "ok" then
+			audio.play("levelup")
+			app.refresh_then_popup("purchase", { ids = { id } })
+		elseif status == "unavailable" then
+			ui.toast(app, i18n.t("IAP_UNAVAILABLE"))
 		end
 	end)
 end
 
 function app.pause()
 	if app.popup then return end
-	if app.screen == "battle" then
-		app.paused_gameplay = poki.is_gameplay()
-		poki.gameplay_stop()
-		app.open_popup("pause")
-	else
-		app.open_popup("settings")
-	end
+	app.open_popup(app.screen == "battle" and "pause" or "settings")
 end
 
 function app.resume_battle()
-	local was_playing = app.paused_gameplay
-	app.paused_gameplay = nil
 	app.close_popup()
-	if was_playing and not app.popup then poki.gameplay_start() end
 end
 
 -- ---------------------------------------------------------------- lifecycle
@@ -529,17 +439,14 @@ local function debug_setup(ds)
 	d.cards.red_wolves.unlocked = true
 	d.cards.red_wolves.new = true
 	d.cards.purple_necro.unlocked = true
-	progress.add_chest("wood")
-	local s2 = progress.add_chest("silver")
-	if s2 then progress.start_chest(s2) end
-	progress.add_chest("royal")
+	for _, r in ipairs({ "wood", "silver", "royal", "silver", "wood", "silver" }) do progress.add_chest(r) end
 	d.streak = 3
 	if ds ~= "daily" then d.login.last_day = quests.today() end
 	if ds == "home" or ds == "hub" then app.show_hub("home")
 	elseif ds == "cards" or ds == "map" or ds == "shop" or ds == "quests" or ds == "tower" then app.show_hub(ds)
 	elseif ds == "battle" then app.start_campaign(7, true)
 	elseif ds == "wave" then app.start_campaign(6, true)
-	elseif ds == "survival" then progress.survival_start(); app.start_survival()
+	elseif ds == "survival" then app.start_survival()
 	elseif ds == "relics_ult" then
 		progress.survival_start()
 		progress.data.survival.relics = {
@@ -619,12 +526,12 @@ local function debug_setup(ds)
 		print("[GRAVTEST] falls=" .. table.concat(falls, ",") .. " spawns=" .. table.concat(spawns, ",")
 			.. " => " .. (ok and "OK" or "FAIL"))
 		app.show_hub("home")
-	elseif ds == "pvp" then app.launch_pvp(campaign.pvp_opponent(d.prestige, 5, progress.player_power()))
+	elseif ds == "pvp" then app.launch_pvp(fights.pvp(5).opp)
 	elseif ds == "chest" then app.show_hub("home"); app.open_popup("chest", progress.roll_chest("royal", 77))
 	elseif ds == "win" then
 		app.start_campaign(7, true)
-		app.open_popup("win", { won = true, gold = 124, prestige_delta = 25, chest_rarity = "silver", chest_slot = 4, stars = 3, new_stars = 3, stage_id = 7, stats = app.session.stats,
-			chest_boost = { rarity = "silver", cut = 45 }, speed_tip = true })
+		app.open_popup("win", { won = true, gold = 124, prestige_delta = 25, chest_rarity = "silver", chest_slot = 4, stars = 3, new_stars = 3, stage_id = 7, stats = app.session.stats, speed_tip = true,
+			opened = { "red_berserk", "yellow_crossbow" } })
 	elseif ds == "win_survival" then
 		app.start_campaign(7, true)
 		app.open_popup("win", { won = true, gold = 500, is_survival = true, diamonds = 15, step = 5, total = 5,
@@ -638,10 +545,11 @@ local function debug_setup(ds)
 		app.session.status = "win"
 		app.on_battle_end(true)
 	elseif ds == "pvp_win" then
-		app.launch_pvp(campaign.pvp_opponent(d.prestige, 5, progress.player_power()))
+		app.launch_pvp(fights.pvp(5).opp)
 		app.open_popup("win", { won = true, gold = 95, prestige_delta = 32, is_pvp = true, streak = 4, streak_bonus = 35, chest_rarity = "silver", chest_slot = 4, stats = app.session.stats })
 	elseif ds == "lose" then
 		app.start_campaign(7, true)
+		app.session.status = "lose"
 		app.open_popup("lose", { gold = 30, prestige_delta = -18, can_revive = true })
 	elseif ds == "daily" then app.show_hub("home")
 	elseif ds == "trial" then app.show_hub("home"); app.open_popup("trial")
@@ -653,98 +561,116 @@ local function debug_setup(ds)
 	elseif ds == "settings" then app.show_hub("home"); app.open_popup("settings")
 	elseif ds == "language" then app.show_hub("home"); app.open_popup("language", { from = "settings" })
 	elseif ds == "stage" then app.show_hub("map"); app.open_popup("stage", { id = 9 })
-	elseif ds == "sim" then
-		local rng = require "main.modules.rng"
-		local ai = require "main.modules.ai"
-		local tot_w, tot_n = 0, 0
-		for n = 1, campaign.COUNT do
-			local stg = campaign.get_stage(n)
-			local lvl, moves, hp = campaign.expected_build(n)
-			local wins, turns, N = 0, 0, 40
-			for s_i = 1, N do
-				local s = battle.new({
-					mode = "campaign", stage_id = n, seed = n * 1009 + s_i * 37,
-					board_cfg = stg.board_cfg,
-					boss_mod = stg.boss_mod,
-					waves = stg.waves,
-					enemy_boss = stg.boss,
-					player_hp = hp, player_moves = moves,
-					heal_power = math.floor(hp * config.HEAL_RATIO + 0.5),
-					shield_power = math.floor(hp * config.SHIELD_RATIO + 0.5),
-					player_squads = {
-						red = { id = "red_militia", level = lvl },
-						yellow = { id = "yellow_archers", level = lvl },
-						purple = { id = "purple_cultists", level = lvl },
-					},
-					enemy_hp = stg.hp, enemy_moves = stg.moves, enemy_diff = stg.diff, enemy_squads = stg.squads,
-				})
-				while s.status == "play" and s.turn_num <= 25 do
-					if s.turn == "player" then
-						local m = ai.pick_move(s.board, s.player, 2, s.rng)
-						local ok = false
-						if m then
-							if config.is_blast_mode() then
-								ok = battle.player_tap(s, m.r or m.r1, m.c or m.c1)
-							else
-								ok = battle.player_swap(s, m.r1, m.c1, m.r2, m.c2)
-							end
-						end
-						if not ok then s.turn = "enemy" end
-						s.events = {}
-					else
-						battle.step_enemy(s)
-						s.events = {}
-					end
-				end
-				if s.status == "win" then wins = wins + 1 end
-				turns = turns + s.turn_num
-			end
-			tot_w, tot_n = tot_w + wins, tot_n + N
-			print(string.format("[SIM] stage=%d%s win=%d%% turns=%.1f php=%d pmv=%d ehp=%d emv=%d",
-				n, stg.boss and "(B)" or "", math.floor(wins * 100 / N), turns / N, hp, moves, stg.hp, stg.moves))
+	elseif ds == "late" then
+		-- QA: a player deep in the game - heroic mode, the abyss, talents, the pass.
+		d.max_stage_unlocked, d.commander_lvl, d.max_moves = 44, 70, 5
+		for i = 1, 43 do d.stars[i] = i % 4 == 0 and 2 or 3 end
+		for i = 1, 14 do d.heroic[i] = 2 end
+		d.abyss, d.gold, d.diamonds, d.prestige, d.max_prestige = 23, 18400, 640, 1450, 1500
+		d.star_chests, d.road_claimed = 20, 15
+		d.talents = { might = 8, vigor = 6, focus = 3, keen = 2, trade = 4 }
+		d.pass.xp, d.pass.free = 1500, 4
+		for i, sq in ipairs(squads.LIST) do
+			local c = d.cards[sq.id]
+			c.unlocked, c.level, c.count = i % 7 ~= 0, 3 + i % 4, 8 + i
 		end
-		print(string.format("[SIM] TOTAL win=%d%%", math.floor(tot_w * 100 / tot_n)))
-		app.show_hub("home")
+		d.cards.red_militia.unlocked, d.cards.yellow_archers.unlocked, d.cards.purple_cultists.unlocked = true, true, true
+		app.show_hub(sys.get_config_string("pvp.debug_tab", "home"))
+		local pop = sys.get_config_string("pvp.debug_popup", "")
+		if pop == "stage" then app.open_popup("stage", { id = 15, heroic = true })
+		elseif pop == "season" then app.open_popup("season", { league = 4, reward = { gold = 900, diamonds = 65, chests = 2 }, before = 1450, after = 1075 })
+		elseif pop == "purchase" then app.open_popup("purchase", { ids = { "starter" } })
+		elseif pop == "chest_info" then app.open_popup("chest_info", { rarity = "royal" })
+		elseif pop == "abandoned" then app.open_popup("abandoned", { prestige_delta = -18 })
+		elseif pop == "levelup" then app.open_popup("levelup", { id = "purple_golem" })
+		elseif pop == "card" then app.open_popup("card", { id = "purple_golem" })
+		elseif pop ~= "" then app.open_popup(pop) end
+	elseif ds == "abyss" then d.abyss, d.max_stage_unlocked = 9, 20; app.start_abyss()
 	else return false end
 	return true
+end
+
+-- ---------------------------------------------------------------- start-up
+local function hide_splash()
+	platform.game_ready()
+	if html5 then pcall(html5.run, "window.gvReady && gvReady()") end
+end
+
+local function pick_language()
+	local force_lang = sys.get_config_string("pvp.lang", "")
+	if force_lang ~= "" then progress.data.lang = force_lang end
+	-- First run: the language of the portal (or the OS locale); a manual choice in Settings overrides it.
+	i18n.set(progress.data.lang ~= "" and progress.data.lang or i18n.detect(platform.language()))
+end
+
+local load_save
+
+local function enter_game(raw, status)
+	if status == "error" then
+		-- The cloud did not answer and there is no copy here: a new profile would replace the real one.
+		progress.persist = nil
+		progress.load(nil)
+		pick_language()
+		app.screen = "blank"
+		app.rebuild()
+		app.booted = true
+		hide_splash()
+		app.open_popup("save_error", { retry = function() app.close_popup(true); load_save() end })
+		return
+	end
+	progress.persist = save.save
+	progress.load(raw)
+	pick_language()
+	local d = progress.data
+	audio.set(d.sound, d.music)
+	app.abandoned = progress.settle_abandoned()
+	app.booted = true
+	if not debug_setup(sys.get_config_string("pvp.debug_screen", "")) then
+		if not d.onboarding_done and d.onboarding_step == 0 then
+			app.start_campaign(math.min(config.ONBOARDING_BATTLES, d.max_stage_unlocked or 1), true)
+		else
+			app.show_hub("home")
+		end
+	end
+	hide_splash()
+	if status == "offline" then ui.toast(app, i18n.t("CLOUD_OFFLINE"), 4) end
+	iap.load_catalog(function()
+		iap.restore(function(ids)
+			if #ids > 0 then app.restored = ids end
+			if app.screen == "hub" and not app.popup and (app.restored or iap.any()) then
+				app.rebuild()
+				app.hub_entered()
+			end
+		end)
+	end)
+end
+
+load_save = function()
+	if sys.get_config_int("pvp.fresh", 0) == 1 then enter_game(nil, "new") else save.load(enter_game) end
 end
 
 function init(self)
 	msg.post(".", "acquire_input_focus")
 	math.randomseed(os.time())
 	ui.init(self)
-	quests.time_offset = sys.get_config_int("pvp.time_offset", 0)
 	battle_view.autoplay = sys.get_config_int("pvp.autoplay", 0) == 1
-	progress.load(sys.get_config_int("pvp.fresh", 0) == 1)
-	local force_lang = sys.get_config_string("pvp.lang", "")
-	if force_lang ~= "" then progress.data.lang = force_lang end
-	if progress.data.lang ~= "" then
-		i18n.set(progress.data.lang)
-	else
-		-- First run: the language Poki reports (or the OS locale) picks the UI language;
-		-- a manual choice in Settings overrides it and is stored in progress.data.lang.
-		i18n.set(i18n.detect(poki.language()))
-	end
-	audio.set(progress.data.sound, progress.data.music)
 	app.dw = sys.get_config_int("display.width", 540)
 	app.dh = sys.get_config_int("display.height", 960)
 	update_size()
+	save.valid = progress.valid
 	loader.start()
-	timer.delay(0.45, false, function()
-		audio.load_deferred(loader.base_url())
+	timer.delay(0.45, false, function() audio.load_deferred(loader.base_url()) end)
+	-- the portal hides or pauses the game: what is not saved yet goes out now
+	platform.init(function(paused) if paused then save.flush() end end)
+	platform.sync_time(function(offset)
+		quests.time_offset = offset + sys.get_config_int("pvp.time_offset", 0)
+		load_save()
 	end)
-
-	local ds = sys.get_config_string("pvp.debug_screen", "")
-	if debug_setup(ds) then return end
-	if not progress.data.onboarding_done and progress.data.onboarding_step == 0 then
-		app.start_campaign(math.min(config.ONBOARDING_BATTLES, progress.data.max_stage_unlocked or 1), true)
-	else
-		app.show_hub("home")
-	end
 end
 
 function update(self, dt)
-	audio.update(dt)
+	save.update(dt)
+	if not app.booted then return end
 	if update_size() then app.resize_t = 0.12 end
 	if app.resize_t then
 		app.resize_t = app.resize_t - dt
@@ -753,17 +679,22 @@ function update(self, dt)
 			app.rebuild()
 		end
 	end
-	if poki.is_ad_active() then return end
+	-- Gameplay marks for the portal: a fight on screen and nothing over it.
+	local s = app.session
+	if app.screen == "battle" and not app.popup and s and s.status == "play" then platform.gameplay_start() else platform.gameplay_stop() end
+	if platform.is_frozen() then return end
+	audio.update(dt)
 	ui.update(dt)
 	if app.screen == "battle" then
 		if not app.popup then battle_view.update(dt) end
-	else
+	elseif app.screen == "hub" then
 		hub_view.update(dt)
 	end
+	beacon.tick(app, dt)
 end
 
 function on_input(self, action_id, action)
-	if poki.is_ad_active() then return true end
+	if not app.booted or platform.is_frozen() then return true end
 	local kx, ky = app.vw / app.dw, app.vh / app.dh
 	if action.x then
 		-- Druid hit-tests with gui.pick_node; our GUI lives in the virtual canvas
@@ -783,9 +714,6 @@ function on_input(self, action_id, action)
 	end
 	local pressed = action.pressed or (action.touch and action.touch[1] and action.touch[1].pressed)
 	if (action_id == TOUCH or action_id == TOUCH_MULTI) and pressed then
-		-- Poki: the session is active from the player's first interaction, including
-		-- the hub and tab management (those minutes count as playtime).
-		poki.gameplay_start()
 		audio.start_music()
 	end
 	if app.screen == "battle" and not app.popup then
@@ -803,6 +731,7 @@ function on_input(self, action_id, action)
 end
 
 function final(self)
+	save.flush()
 	ui.close_layer("popup")
 	ui.close_layer("screen")
 end

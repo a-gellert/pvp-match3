@@ -1,6 +1,6 @@
--- Modal popups (Druid popup layer: blocker + back handler): win / lose (Poki compliant), chest opening
--- sequence, chest info, card details, PvP search, stage info, trophy road, daily calendar, rewards,
--- league up, level up, profile, settings / pause.
+-- Modal popups (Druid popup layer: blocker + back handler): win / lose, chest opening sequence, chest odds,
+-- card details, arena search, stage info, trophy road, daily calendar, rewards, league up, level up,
+-- profile, settings / pause. Season pass, talents, leaders, purchases: see meta_popups.lua.
 local ui = require "main.gui.ui"
 local widgets = require "main.gui.widgets"
 local config = require "main.modules.config"
@@ -8,7 +8,9 @@ local squads = require "main.modules.squads"
 local campaign = require "main.modules.campaign"
 local progress = require "main.modules.progress"
 local quests = require "main.modules.quests"
-local poki = require "main.modules.poki"
+local platform = require "main.modules.platform"
+local fights = require "main.modules.fights"
+local meta_popups = require "main.gui.meta_popups"
 local i18n = require "main.modules.i18n"
 local audio = require "main.modules.audio"
 local loader = require "main.modules.loader"
@@ -66,8 +68,23 @@ local function show_reward(app, reward, chest_res, title)
 end
 
 -- ---------------------------------------------------------------- win / lose
+-- Row of "icon +N" chips centred at y. list: { {sprite, number, colour}, ... }; the first number counts up.
+local function chips(p, y, w, list)
+	local step = math.min(190, (w - 60) / #list)
+	for i, c in ipairs(list) do
+		local x = (i - (#list + 1) / 2) * step
+		ui.box(p, c[1], x - 46, y, 50, 50)
+		local sign = c[2] >= 0 and "+" or ""
+		local n = ui.text(p, sign .. c[2], x + 26, y, 31, c[3])
+		if i == 1 and c[2] > 0 then ui.count_up(n, 0, c[2], 0.8, function(v) return "+" .. v end) end
+	end
+end
+
 B.win = function(app, root, data)
 	local s = app.session
+	local d = progress.data
+	local opened = data.opened and #data.opened > 0 and data.opened or nil
+	local xp = d.onboarding_done and (data.pass_xp or 0) or 0
 	-- Fit the panel to its content: header + stars + rewards + optional rows + button block.
 	local need_h = 120 + 130 + 66 + 218
 		+ (((data.streak_bonus or 0) > 0 or data.trial) and 46 or 0)
@@ -75,8 +92,10 @@ B.win = function(app, root, data)
 		+ (data.is_survival and 50 or 0)
 		+ (data.stars and 60 or 0)
 		+ (data.chest_rarity and 110 or 0)
-		+ (data.stats and 40 or 0)
-	local p, w, h = panel(root, app, 600, math.max(620, need_h), i18n.t("VICTORY"))
+		+ (data.chest_limit and 44 or 0)
+		+ (opened and 92 or 0)
+		+ ((data.stats or xp > 0) and 40 or 0)
+	local p, w, h = panel(root, app, 600, math.max(600, need_h), i18n.t("VICTORY"))
 	local rays = ui.glow(ui.box(p, "rays", 0, h / 2 - 150, 520, 520, V4(1, 0.85, 0.45, 0.35)))
 	ui.spin(rays, 12)
 	ui.confetti(app.popup_root, app.vw / 2, app.vh + 40, app.vw, 50)
@@ -97,182 +116,179 @@ B.win = function(app, root, data)
 				end)
 			end
 		end
-		y = y - 130
 	else
 		local face = ui.box(p, "face_hero", 0, y - 20, 140, 140)
 		ui.bob(face, 6, 0.8)
-		y = y - 130
 	end
+	y = y - 130
 
-	-- Rewards row
-	local gold_lbl = ui.text(p, "+0", -80, y, 34, ui.GOLD)
-	ui.box(p, "icon_gold", -160, y, 54, 54)
-	ui.count_up(gold_lbl, 0, data.gold or 0, 0.8, function(v) return "+" .. v end)
-	if data.is_trial then
-		ui.box(p, "icon_diamond", 80, y, 54, 54)
-		ui.text(p, "+" .. (data.trial and data.trial.diamonds or 0), 150, y, 34, ui.DIAMOND)
-	elseif data.is_survival then
-		ui.box(p, "icon_diamond", 80, y, 54, 54)
-		ui.text(p, "+" .. (data.diamonds or 0), 150, y, 34, ui.DIAMOND)
-	else
-		ui.box(p, "icon_prestige", 80, y, 54, 54)
-		local dp = data.prestige_delta or 0
-		ui.text(p, (dp >= 0 and "+" or "") .. dp, 150, y, 34, ui.PRESTIGE)
-	end
+	local list = { { "icon_gold", data.gold or 0, ui.GOLD } }
+	if (data.prestige_delta or 0) ~= 0 then list[#list + 1] = { "icon_prestige", data.prestige_delta, ui.PRESTIGE } end
+	local dia = data.trial and data.trial.diamonds or data.diamonds or 0
+	if dia > 0 then list[#list + 1] = { "icon_diamond", dia, ui.DIAMOND } end
+	chips(p, y, w, list)
 	y = y - 66
+
+	local function fire_line(str)
+		ui.pulse(ui.box(p, "icon_fire", -w / 2 + 70, y, 40, 40), 1.15, 0.35)
+		ui.label(p, str, 20, y, 20, ui.GOLD, w - 180)
+		y = y - 46
+	end
 	if data.trial then
-		local fl = ui.box(p, "icon_fire", -150, y, 42, 42)
-		ui.pulse(fl, 1.15, 0.35)
-		ui.label(p, i18n.t("TRIAL_STREAK", { n = data.trial.streak }), 20, y, 20, ui.GOLD, w - 200)
-		y = y - 46
+		fire_line(i18n.t("TRIAL_STREAK", { n = data.trial.streak }))
 	elseif (data.streak_bonus or 0) > 0 then
-		local fl = ui.box(p, "icon_fire", -140, y, 42, 42)
-		ui.pulse(fl, 1.15, 0.35)
-		ui.label(p, i18n.t("STREAK_BONUS", { n = data.streak, g = data.streak_bonus }), 20, y, 20, ui.GOLD, w - 200)
-		y = y - 46
+		fire_line(i18n.t("STREAK_BONUS", { n = data.streak, g = data.streak_bonus }))
 	end
-	if data.is_survival then
-		local fl = ui.box(p, "icon_fire", -150, y, 42, 42)
-		ui.pulse(fl, 1.15, 0.35)
-		ui.label(p, i18n.t("GAUNTLET_COMPLETE_FMT", { a = data.step or 0, b = data.total or 0 }), 20, y, 20, ui.GOLD, w - 200)
-		y = y - 46
-	end
+	if data.is_survival then fire_line(i18n.t("GAUNTLET_COMPLETE_FMT", { a = data.step or 0, b = data.total or 0 })) end
 	if data.speed_tip then
 		ui.label(p, i18n.t("SPEED_TIP"), 0, y - 2, 16, ui.DIM, w - 70)
 		y = y - 40
 	end
 	if data.stars then
 		local have, need = progress.star_chest_progress()
-		local base = need - config.STAR_CHEST_EVERY
-		local cur_have = math.min(config.STAR_CHEST_EVERY, math.max(0, have - base))
 		local cur_need = config.STAR_CHEST_EVERY
+		local cur_have = math.min(cur_need, math.max(0, have - (need - cur_need)))
 		local ready = progress.star_chest_ready()
 		local sc_b = ui.slice(p, ready and "card_rare" or "panel_dark", 0, y - 24, w - 80, 52, ui.WHITE, 14)
 		ui.box(sc_b, "icon_star", -(w - 80) / 2 + 28, 0, 34, 34)
 		local bar_w = w - 230
 		local txt = ready and i18n.t("STAR_CHEST_READY") or (i18n.t("STAR_CHEST") .. ": " .. cur_have .. " / " .. cur_need)
 		ui.bar(sc_b, -(w - 80) / 2 + 52 + bar_w / 2, 0, bar_w, 26, math.min(1, cur_have / cur_need), ui.YELLOW, { text = txt, text_size = 15, text_color = ui.WHITE })
-		local rarity = ((progress.data.star_chests or 0) + 1) % 3 == 0 and "royal" or "silver"
+		local rarity = ((d.star_chests or 0) + 1) % 3 == 0 and "royal" or "silver"
 		local sc_ic = ui.icon(sc_b, config.CHESTS[rarity].sprite, (w - 80) / 2 - 28, 0, 42)
 		if ready then ui.pulse(sc_ic, 1.15, 0.35) end
 		y = y - 60
 	end
 	if data.chest_rarity then
+		-- every chest is kept: the ones that do not fit the hub wait in the queue
 		local cb = ui.slice(p, "panel_dark", 0, y - 34, w - 80, 96, ui.WHITE, 16)
 		local ci = ui.icon(cb, config.CHESTS[data.chest_rarity].sprite, -(w - 80) / 2 + 60, 0, 80)
 		ui.bob(ci, 5, 0.6)
-		ui.label(cb, data.chest_slot and i18n.t("CHEST_GOT", { name = i18n.t("CHEST_" .. data.chest_rarity) }) or i18n.t("CHEST_FULL"),
-			30, 0, 20, data.chest_slot and ui.BONE or ui.RED, w - 240, { lines = 2 })
+		local waiting = (data.chest_slot or 1) - config.MAX_CHEST_SLOTS
+		local str = i18n.t("CHEST_GOT", { name = i18n.t("CHEST_" .. data.chest_rarity) })
+		if waiting > 0 then str = str .. "\n" .. i18n.t("CHEST_QUEUE", { n = waiting }) end
+		ui.label(cb, str, 30, 0, 20, ui.BONE, w - 240, { lines = 2 })
 		y = y - 110
+	elseif data.chest_limit then
+		ui.label(p, i18n.t("CHEST_LIMIT"), 0, y - 8, 16, ui.DIM, w - 70, { lines = 2 })
+		y = y - 44
 	end
-	if data.stats then
-		local st = data.stats
-		ui.label(p, i18n.t("STATS_LINE", { d = st.damage or 0, c = st.max_combo or 0, s = st.skills or 0 }), 0, y - 4, 18, ui.DIM, w - 60)
-		y = y - 40
+	if opened then
+		local ob = ui.slice(p, "card_epic", 0, y - 32, w - 80, 80, ui.WHITE, 16)
+		ui.label(ob, i18n.t("SQUADS_OPENED"), -(w - 80) / 2 + 24, 0, 17, ui.GOLD, (w - 80) * 0.5, { pivot = gui.PIVOT_W, lines = 2 })
+		for i, id in ipairs(opened) do ui.icon(ob, squads.get(id).sprite, (w - 80) / 2 - 48 - (i - 1) * 74, 0, 68) end
+		y = y - 92
+	end
+	if data.stats or xp > 0 then
+		local parts = {}
+		if data.stats then parts[1] = i18n.t("STATS_LINE", { d = data.stats.damage or 0, c = data.stats.max_combo or 0, s = data.stats.skills or 0 }) end
+		if xp > 0 then parts[#parts + 1] = i18n.t("PASS_XP", { n = xp }) end
+		ui.label(p, table.concat(parts, "  |  "), 0, y - 4, 18, ui.DIM, w - 60)
 	end
 	if not data.followups_queued then
 		data.followups_queued = true
 		if data.league_up then app.queue_popup("league") end
-		if data.first_clear and data.stage_id and campaign.get_stage(data.stage_id).boss then
-			app.queue_popup("reward", { reward = { diamonds = 10 }, title = i18n.t("BOSS_BONUS") })
-		end
 	end
 
-	-- Buttons (Poki: plain buttons at least as prominent as the rewarded one, never green)
+	-- Buttons
 	local by = -h / 2 + 150
-	local is_pvp = s and s.mode == "pvp"
-	local is_camp = s and s.mode == "campaign"
+	local mode = s and s.mode
+	local is_camp = mode == "campaign" and not data.heroic
 	local can_next = is_camp and (data.stage_id or 0) < campaign.COUNT
-	local ob_battles = not progress.data.onboarding_done and progress.data.onboarding_step == 0
-	if ob_battles and can_next then
+	local function to_hub(tab)
+		return function()
+			app.close_popup(true)
+			app.show_hub(tab or "home")
+		end
+	end
+	if d.onboarding_step == 0 and not d.onboarding_done and can_next then
 		-- Seamless first 3 battles: straight into the next fight without Hub bounce.
 		ui.btn(p, "btn_gold", 0, by - 36, w - 120, 82, i18n.t("NEXT_GO"), 30, function()
 			app.next_stage(data.stage_id)
-		end, { icon = "icon_play", icon_size = 44, pulse = true })
-	elseif not progress.data.onboarding_done then
+		end, { icon = "icon_play", icon_size = 44, pulse = true, id = "next" })
+		return
+	elseif not d.onboarding_done then
 		-- Stage 3 won: open the Hub with chests, cards and prestige unlocked.
-		ui.btn(p, "btn_gold", 0, by - 36, w - 120, 82, i18n.t("OPEN_HUB"), 30, function()
-			app.close_popup(true)
-			app.show_hub("home")
-		end, { icon = "icon_cards", icon_size = 44, pulse = true })
-	else
-		-- Primary action button: seamless continuation
-		if is_pvp then
-			ui.btn(p, "btn_gold", 0, by, w - 120, 76, i18n.t("NEXT_OPPONENT"), 28, function()
-				app.close_popup(true)
-				app.start_pvp_search()
-			end, { icon = "icon_play", icon_size = 40, pulse = true })
-		elseif data.is_survival then
-			ui.btn(p, "btn_gold", 0, by, w - 120, 76, i18n.t("SURVIVAL_AGAIN"), 26, function()
-				app.close_popup(true)
-				app.start_survival()
-			end, { icon = "icon_fire", icon_size = 40, pulse = true })
-		elseif can_next then
-			ui.btn(p, "btn_gold", 0, by, w - 120, 76, i18n.t("NEXT_STAGE"), 28, function()
-				app.next_stage(data.stage_id)
-			end, { icon = "icon_play", icon_size = 40, pulse = true })
+		ui.btn(p, "btn_gold", 0, by - 36, w - 120, 82, i18n.t("OPEN_HUB"), 30, to_hub(), { icon = "icon_cards", icon_size = 44, pulse = true, id = "to_hub" })
+		return
+	end
+	-- Primary action: the next fight of the same mode
+	local label, icon, fn = "CONTINUE", nil, to_hub()
+	if mode == "pvp" then
+		label, icon = "NEXT_OPPONENT", "icon_play"
+		fn = function() app.close_popup(true); app.start_pvp_search() end
+	elseif mode == "abyss" then
+		label, icon = "ABYSS_NEXT_FLOOR", "icon_play"
+		fn = function() app.close_popup(true); app.start_abyss() end
+	elseif data.is_survival then
+		if progress.survival_runs_left() > 0 then
+			label, icon = "SURVIVAL_AGAIN", "icon_fire"
+			fn = function() app.close_popup(true); app.start_survival() end
 		else
-			local lbl = is_camp and "REPLAY" or "CONTINUE"
-			ui.btn(p, "btn_gold", 0, by, w - 120, 76, i18n.t(lbl), 28, function()
-				if is_camp then
-					app.retry_battle()
-				else
-					app.close_popup(true)
-					app.show_hub("home")
-				end
-			end, { icon = is_camp and "icon_play" or nil, icon_size = 38 })
+			fn = to_hub("tower")
 		end
+	elseif data.heroic then
+		if progress.heroic_open(#d.heroic + 1) and #d.heroic < campaign.COUNT then
+			label, icon = "NEXT_STAGE", "icon_play"
+			fn = function() app.next_stage(nil, true) end
+		else
+			fn = to_hub("map")
+		end
+	elseif can_next then
+		label, icon = "NEXT_STAGE", "icon_play"
+		fn = function() app.next_stage(data.stage_id) end
+	elseif is_camp then
+		fn = to_hub("map")
+	end
+	ui.btn(p, "btn_gold", 0, by, w - 120, 76, i18n.t(label), 28, fn, { icon = icon, icon_size = 40, pulse = true, id = "next" })
 
-		local half = (w - 140) / 2
-		if not data.doubled and (data.gold or 0) > 0 then
-			ui.btn(p, "btn_dark", -half / 2 - 10, by - 88, half, 66, i18n.t("TO_HUB"), 22, function()
-				app.close_popup(true)
-				app.show_hub("home")
-			end)
-			ui.btn(p, "btn_purple", half / 2 + 10, by - 88, half, 66, i18n.t("DOUBLE_GOLD"), 22, function()
-				app.reward_double_gold(data)
-			end, { icon = "icon_ad", icon_size = 30 })
-		else
-			ui.btn(p, "btn_dark", 0, by - 88, w - 140, 66, i18n.t("TO_HUB"), 22, function()
-				app.close_popup(true)
-				app.show_hub("home")
-			end)
-		end
+	local half = (w - 140) / 2
+	if not data.doubled and (data.gold or 0) > 0 and platform.rewarded_supported() then
+		ui.btn(p, "btn_dark", -half / 2 - 10, by - 88, half, 66, i18n.t("TO_HUB"), 22, to_hub(), { id = "to_hub" })
+		ui.btn(p, "btn_purple", half / 2 + 10, by - 88, half, 66, i18n.t("DOUBLE_GOLD", { n = data.gold }), 22, function()
+			app.reward_double_gold(data)
+		end, { icon = "icon_ad", icon_size = 30, id = "double_gold" })
+	else
+		ui.btn(p, "btn_dark", 0, by - 88, w - 140, 66, i18n.t("TO_HUB"), 22, to_hub(), { id = "to_hub" })
 	end
 end
 
 B.lose = function(app, root, data)
-	local need_h = data.survival and 660 or (data.can_revive and 680 or 600)
+	local s = app.session
+	local d = progress.data
+	local is_ob = not d.onboarding_done and d.onboarding_step == 0
+	local revive = data.can_revive and not is_ob
+	local need_h = 262 + (data.survival and 80 or 0) + (data.weak_next and 44 or 0) + (revive and 306 or 200)
 	local p, w, h = panel(root, app, 580, need_h, i18n.t("DEFEAT"))
 	audio.play("lose")
 	local face = ui.box(p, "face_hero", 0, h / 2 - 130, 110, 110, V4(0.7, 0.6, 0.65, 1))
 	ui.shake(face, 12)
 	local y = h / 2 - 215
-	ui.box(p, "icon_gold", -140, y, 44, 44)
-	ui.text(p, "+" .. (data.gold or 0), -85, y, 28, ui.GOLD)
-	ui.box(p, "icon_prestige", 70, y, 44, 44)
-	ui.text(p, tostring(data.prestige_delta or 0), 130, y, 28, ui.RED)
+	local list = {}
+	if (data.gold or 0) > 0 then list[1] = { "icon_gold", data.gold, ui.GOLD } end
+	if (data.prestige_delta or 0) ~= 0 then list[#list + 1] = { "icon_prestige", data.prestige_delta, ui.RED } end
+	if #list > 0 then chips(p, y, w, list) end
+	y = y - 46
 	if data.survival then
-		local sb = ui.slice(p, "card_epic", 0, y - 34, w - 80, 58, ui.WHITE, 14)
+		local sb = ui.slice(p, "card_epic", 0, y - 30, w - 80, 58, ui.WHITE, 14)
 		ui.label(sb, i18n.t("SURVIVAL_OVER"), 0, 13, 20, ui.GOLD, w - 120)
-		ui.label(sb, i18n.t("SURVIVAL_REACHED_FMT", { n = (progress.data.survival and progress.data.survival.best) or 0 }), 0, -13, 15, ui.BONE, w - 120)
-		y = y - 70
+		ui.label(sb, i18n.t("SURVIVAL_REACHED_FMT", { n = data.reached or 0 }), 0, -13, 15, ui.BONE, w - 120)
+		y = y - 80
+	end
+	if data.weak_next then
+		ui.label(p, i18n.t("WEAKEN_NEXT", { n = math.floor(data.weak_next * 100 + 0.5) }), 0, y - 14, 18, ui.GREEN, w - 60, { lines = 2 })
+		y = y - 44
 	end
 
-	local s = app.session
-	local is_ob = not progress.data.onboarding_done and progress.data.onboarding_step == 0
 	local back_tab = data.survival and "tower" or "cards"
 	local half = (w - 140) / 2
-	local by = -h / 2 + 155
-
-	if data.can_revive and not is_ob then
-		-- Ragequit Rescue: Dedicated Second Chance card
-		local rcard = ui.slice(p, "card_rare", 0, y - 68, w - 70, 92, ui.WHITE, 16)
+	if revive then
+		local rcard = ui.slice(p, "card_rare", 0, y - 48, w - 70, 92, ui.WHITE, 16)
 		local r_glow = ui.glow(ui.box(rcard, "glow", 0, 0, w - 60, 102, V4(1, 0.8, 0.35, 0.25)))
 		ui.pulse(r_glow, 1.05, 0.8)
 		local ic = ui.icon(rcard, "icon_heart", -(w - 70) / 2 + 38, 0, 46)
 		ui.bob(ic, 4, 0.7)
-		local streak = progress.data.streak or 0
+		local streak = d.streak or 0
 		local desc = i18n.t("REVIVE_DESC")
 		if s and s.mode == "pvp" and streak > 0 then
 			desc = desc .. " • " .. i18n.t("REVIVE_STREAK_SAVED", { n = streak })
@@ -280,33 +296,35 @@ B.lose = function(app, root, data)
 		ui.label(rcard, i18n.t("REVIVE_TITLE"), 20, 16, 21, ui.GOLD, w - 160)
 		ui.label(rcard, desc, 20, -14, 16, ui.WHITE, w - 160)
 
-		-- Poki: rewarded button (REVIVE) has a non-rewarded alternative (RETRY) of the exact same size
+		-- the free way on (RETRY) is as big as the one for a video
+		local by = -h / 2 + 145
 		ui.btn(p, "btn_gold", -half / 2 - 10, by, half, 74, i18n.t("RETRY"), 26, function()
 			app.retry_battle()
-		end, { icon = "icon_play", icon_size = 36 })
-
+		end, { icon = "icon_play", icon_size = 36, id = "retry" })
 		ui.btn(p, "btn_purple", half / 2 + 10, by, half, 74, i18n.t("REVIVE_BTN"), 25, function()
 			app.reward_second_chance()
-		end, { icon = "icon_ad", icon_size = 34, pulse = true })
-
-		ui.btn(p, "btn_dark", 0, by - 80, w - 140, 58, i18n.t("TO_HUB"), 22, function()
+		end, { icon = "icon_ad", icon_size = 34, id = "revive" })
+		ui.btn(p, "btn_dark", 0, by - 82, w - 140, 58, i18n.t("TO_HUB"), 22, function()
 			app.leave_battle(back_tab)
-		end)
+		end, { id = "to_hub" })
+		return
+	end
+	local tips = { "TIP_1", "TIP_2", "TIP_3", "TIP_4", "TIP_5" }
+	ui.label(p, i18n.t(tips[math.random(1, #tips)]), 0, y - 36, 19, ui.DIM, w - 70, { lines = 2 })
+	local by = -h / 2 + 68
+	if is_ob then
+		ui.btn(p, "btn_gold", 0, by, w - 140, 76, i18n.t("RETRY"), 26, function()
+			app.retry_battle()
+		end, { pulse = true, icon = "icon_play", icon_size = 38, id = "retry" })
+	elseif data.survival then
+		ui.btn(p, "btn_gold", 0, by, w - 140, 76, i18n.t("CONTINUE"), 26, function() app.leave_battle(back_tab) end, { id = "to_hub" })
 	else
-		local tips = { "TIP_1", "TIP_2", "TIP_3", "TIP_4", "TIP_5" }
-		ui.label(p, i18n.t(tips[math.random(1, #tips)]), 0, y - 60, 19, ui.DIM, w - 70, { lines = 2 })
-		if is_ob then
-			ui.btn(p, "btn_gold", 0, by - 10, w - 140, 76, i18n.t("RETRY"), 26, function()
-				app.retry_battle()
-			end, { pulse = true, icon = "icon_play", icon_size = 38 })
-		else
-			ui.btn(p, "btn_gold", -half / 2 - 10, by, half, 76, i18n.t("RETRY"), 26, function()
-				app.retry_battle()
-			end, { icon = "icon_play", icon_size = 36 })
-			ui.btn(p, "btn_dark", half / 2 + 10, by, half, 76, i18n.t("TO_HUB"), 24, function()
-				app.leave_battle(back_tab)
-			end)
-		end
+		ui.btn(p, "btn_gold", -half / 2 - 10, by, half, 76, i18n.t("RETRY"), 26, function()
+			app.retry_battle()
+		end, { icon = "icon_play", icon_size = 36, id = "retry" })
+		ui.btn(p, "btn_dark", half / 2 + 10, by, half, 76, i18n.t("TO_HUB"), 24, function()
+			app.leave_battle(back_tab)
+		end, { id = "to_hub" })
 	end
 end
 
@@ -371,7 +389,10 @@ B.chest = function(app, root, data)
 				ui.icon(card, sq.sprite, 0, 18, math.min(cw - 30, 110))
 				ui.label(card, i18n.t("SQ_" .. sq.id), 0, -ch / 2 + 46, 15, ui.BONE, cw - 12)
 				ui.text(card, "+" .. dr.count, 0, -ch / 2 + 20, 24, ui.GREEN)
-				if dr.unlocked_now then
+				if dr.sold then -- copies of a maxed squad became gold
+					ui.text(card, "+" .. dr.sold, 12, ch / 2 - 22, 18, ui.GOLD)
+					ui.icon(card, "icon_gold", -26, ch / 2 - 22, 24)
+				elseif dr.unlocked_now then
 					local tag = ui.slice(card, "btn_crimson", 0, ch / 2 - 4, 90, 30, ui.WHITE, 10)
 					ui.text(tag, i18n.t("NEW"), 0, 2, 16, ui.WHITE)
 					ui.pulse(tag, 1.12, 0.35)
@@ -392,56 +413,32 @@ B.chest = function(app, root, data)
 				app.close_popup()
 				app.rebuild()
 				hub_collect(app, "gold", cx, gy, 8)
-			end, { pulse = true })
+			end, { pulse = true, id = "claim" })
 		end)
 	end)
 end
 
+-- What a chest holds and the chance of every rarity, before anything is paid.
 B.chest_info = function(app, root, data)
-	local i = data.slot
-	local slot = progress.data.chests[i]
-	if not slot then app.close_popup(); return end
-	local def = config.CHESTS[slot.rarity]
-	local p, w, h = panel(root, app, 560, 600, i18n.t("CHEST_" .. slot.rarity))
+	local def = config.CHESTS[data.rarity] or config.CHESTS.wood
+	local p, w, h = panel(root, app, 580, 660, i18n.t("CHEST_" .. def.id))
 	close_btn(app, p, w, h)
-	local ci = ui.icon(p, def.sprite, 0, h / 2 - 170, 170)
-	ui.bob(ci, 6, 0.8)
-	ui.label(p, i18n.t("CHEST_CONTENTS", { a = def.cards_min, b = def.cards_max, g1 = def.gold_min, g2 = def.gold_max }), 0, h / 2 - 290, 20, ui.BONE, w - 60, { lines = 2 })
-	local rem = progress.chest_remaining(i)
-	local by = -h / 2 + 200
-	if not slot.unlocking then
-		if not progress.any_chest_unlocking() then
-			ui.btn(p, "btn_gold", 0, by, w - 120, 76, i18n.t("START_UNLOCK", { t = i18n.fmt_time(progress.chest_duration(i)) }), 24, function()
-				progress.start_chest(i)
-				audio.play("upgrade")
-				app.close_popup()
-				app.rebuild()
-			end)
-		else
-			ui.label(p, i18n.t("ONE_AT_A_TIME"), 0, by, 19, ui.DIM, w - 60, { lines = 2 })
-		end
-	else
-		local tl = ui.text(p, i18n.fmt_time(rem), 0, by + 4, 34, ui.GOLD)
-		ui.after(1, function() gui.set_text(tl, i18n.fmt_time(progress.chest_remaining(i))) end)
-		ui.btn(p, "btn_purple", 0, by - 90, w - 120, 70, i18n.t("SPEEDUP_AD"), 22, function()
-			poki.rewarded("small", function(ok)
-				if ok and progress.speedup_chest(i) then
-					audio.play("upgrade")
-					app.close_popup()
-					app.rebuild()
-				end
-			end)
-		end, { icon = "icon_ad", icon_size = 30 })
+	ui.bob(ui.icon(p, def.sprite, 0, h / 2 - 128, 130), 6, 0.8)
+	ui.label(p, i18n.t("CHEST_CONTENTS", { a = def.cards_min, b = def.cards_max, g1 = def.gold_min, g2 = def.gold_max }), 0, h / 2 - 226, 20, ui.BONE, w - 60, { lines = 2 })
+	ui.label(p, i18n.t("ODDS_TITLE"), 0, h / 2 - 272, 18, ui.GOLD, w - 60)
+	local odds = progress.chest_odds(def.id)
+	local rars = {}
+	for _, rar in ipairs({ "common", "rare", "epic", "legendary" }) do if odds[rar] > 0 then rars[#rars + 1] = rar end end
+	for i, rar in ipairs(rars) do
+		local y = h / 2 - 320 - (i - 1) * 68
+		local box = ui.slice(p, "panel_dark", 0, y, w - 60, 60, ui.WHITE, 14)
+		ui.label(box, i18n.t("RARITY_" .. rar), -w / 2 + 50, 0, 20, ui.RARITY_COLOR[rar], 150, { pivot = gui.PIVOT_W })
+		ui.text(box, string.format("%.1f%%", odds[rar] * 100), -30, 0, 22, ui.BONE)
+		local pool = squads.pool(rar, progress.region())
+		local step = math.min(46, 210 / #pool)
+		for k, id in ipairs(pool) do ui.icon(box, squads.get(id).sprite, w / 2 - 62 - (k - 1) * step, 0, 46) end
 	end
-	local cost = progress.chest_rush_cost(i)
-	ui.btn(p, "btn_dark", 0, -h / 2 + 52, w - 120, 70, i18n.t("OPEN_NOW", { d = cost }), 22, function()
-		local res = progress.open_chest(i, true)
-		if res then app.open_popup("chest", res)
-		else
-			audio.play("blocked")
-			ui.float_text(p, i18n.t("NEED_DIAMONDS"), 0, -h / 2 + 100, 20, ui.RED, 30)
-		end
-	end, { icon = "icon_diamond", icon_size = 32 })
+	ui.label(p, i18n.t("ODDS_NOTE"), 0, -h / 2 + 46, 16, ui.DIM, w - 60, { lines = 2 })
 end
 
 -- ---------------------------------------------------------------- card details (Clash Royale style)
@@ -515,7 +512,7 @@ B.card = function(app, root, data)
 
 	-- Stats (green +N = what the next level gives)
 	-- Every card upgrade also raises the commander level (+HP for the whole team)
-	local cmd_next = config.commander_hp((d.commander_lvl or 1) + 1, d.max_moves, d.prestige)
+	local cmd_next = progress.hero_hp(d.commander_lvl + 1)
 	local stats = {
 		{ "icon_sword", i18n.t("STAT_DMG"), squads.power(sq.id, lvl), has_next and squads.power(sq.id, lvl + 1) or nil },
 		{ "icon_star", i18n.t("STAT_SKILL"), squads.skill_power(sq.id, lvl), has_next and squads.skill_power(sq.id, lvl + 1) or nil },
@@ -524,7 +521,7 @@ B.card = function(app, root, data)
 	}
 	y = y - stat_grid(p, stats, col_cx, y, col_w) - 12
 	if sq.trait and sq.trait ~= "none" then
-		ui.label(p, i18n.t("TRAIT_" .. sq.trait), col_cx, y - 12, 18, ui.GREEN, col_w)
+		ui.label(p, squads.trait_text(sq.id, lvl, i18n.t("TRAIT_" .. sq.trait)), col_cx, y - 12, 18, ui.GREEN, col_w)
 		y = y - 34
 	end
 	if sq.skill then
@@ -532,7 +529,7 @@ B.card = function(app, root, data)
 		local rx = -col_w / 2 + 42
 		ui.box(sk, "rune_bg", rx, 0, 48, 48)
 		ui.box(sk, ui.gem_sprite(sq.color), rx, 0, 36, 36)
-		ui.label(sk, i18n.t("SK_" .. sq.skill.id), -col_w / 2 + 80, 14, 19, ui.DIAMOND, col_w - 96, { pivot = gui.PIVOT_W })
+		ui.label(sk, squads.skill_text(sq.id, lvl, i18n.t("SK_" .. sq.skill.id)), -col_w / 2 + 80, 14, 19, ui.DIAMOND, col_w - 96, { pivot = gui.PIVOT_W })
 		ui.label(sk, i18n.t("SKILL_CHARGE_HINT", { n = squads.skill_cost(sq.id) }), -col_w / 2 + 80, -16, 15, ui.DIM, col_w - 96, { pivot = gui.PIVOT_W })
 		y = y - 98
 	end
@@ -554,7 +551,7 @@ B.card = function(app, root, data)
 				app.close_popup()
 				app.rebuild()
 			end
-		end, { icon = is_eq and "icon_check" or ui.GEM_SPRITE[sq.color], icon_size = 34 })
+		end, { icon = is_eq and "icon_check" or ui.GEM_SPRITE[sq.color], icon_size = 34, id = "equip" })
 		if req and gcost then
 			local can = progress.can_upgrade_card(sq.id)
 			local nb = ui.btn(p, can and "btn_gold" or "btn_dark", col_cx + half / 2 + 8, by, half, 78, i18n.t("UPGRADE", { g = gcost }), 22, function()
@@ -565,7 +562,7 @@ B.card = function(app, root, data)
 					audio.play("blocked")
 					ui.float_text(p, i18n.t(c.count < req and "NEED_CARDS" or "NEED_GOLD"), col_cx + half / 2 + 8, by + 60, 20, ui.RED, 30)
 				end
-			end, { icon = "icon_gold", icon_size = 32 })
+			end, { icon = "icon_gold", icon_size = 32, id = "upgrade" })
 			if can then
 				ui.pulse(nb, 1.05, 0.45)
 				if (d.onboarding_step == 1 or d.onboarding_step == 2) and not d.onboarding_done then
@@ -576,6 +573,11 @@ B.card = function(app, root, data)
 		else
 			ui.label(p, i18n.t("MAX"), col_cx + half / 2 + 8, by, 28, ui.GOLD, half)
 		end
+	elseif squads.region(sq.id) > progress.region() then
+		-- not in chests yet: say when it will be
+		local reg = squads.region(sq.id)
+		ui.box(p, "icon_lock", col_cx, by + 44, 40, 40)
+		ui.label(p, i18n.t("REGION_LOCKED", { n = reg, name = i18n.t(campaign.BIOMES[reg].name_key) }), col_cx, by - 6, 19, ui.BONE, col_w, { lines = 2 })
 	else
 		ui.label(p, i18n.t("FIND_IN_CHESTS"), col_cx, by + 76, 18, ui.DIM, col_w)
 		ui.btn(p, "btn_purple", col_cx, by, col_w - 60, 78, i18n.t("BUY_CARD", { d = squads.unlock_diamonds(sq.id) }), 24, function()
@@ -587,7 +589,7 @@ B.card = function(app, root, data)
 				audio.play("blocked")
 				ui.float_text(p, i18n.t("NEED_DIAMONDS"), col_cx, by + 60, 20, ui.RED, 30)
 			end
-		end, { icon = "icon_diamond", icon_size = 34 })
+		end, { icon = "icon_diamond", icon_size = 34, id = "unlock" })
 	end
 end
 
@@ -627,10 +629,10 @@ B.relic = function(app, root, data)
 			local card = ui.slice(p, "card_epic", 0, cy, w - 70, ch, ui.WHITE, 18)
 			local gl = ui.glow(ui.box(card, "glow", 0, 0, (w - 70) * 0.9, ch * 1.1, V4(1, 0.85, 0.4, 0.14)))
 			ui.pulse(gl, 1.03, 0.7)
-			ui.icon(card, r.sprite, -(w - 70) / 2 + 52, 0, 76)
-			ui.label(card, i18n.t(r.name_key), -w / 2 + 105, 22, 21, ui.GOLD, w - 200, { pivot = gui.PIVOT_W })
-			ui.label(card, i18n.t(r.desc_key), -w / 2 + 105, -18, 16, ui.BONE, w - 200, { pivot = gui.PIVOT_W, lines = 2 })
-			ui.button(card, function() take(id) end)
+			ui.icon(card, r.sprite, -(w - 70) / 2 + 58, 0, 72)
+			ui.label(card, i18n.t(r.name_key), -w / 2 + 142, 22, 21, ui.GOLD, w - 230, { pivot = gui.PIVOT_W })
+			ui.label(card, i18n.t(r.desc_key), -w / 2 + 142, -18, 16, ui.BONE, w - 230, { pivot = gui.PIVOT_W, lines = 2 })
+			ui.button(card, function() take(id) end, { id = "relic" .. i })
 		end
 	end
 	ui.btn(p, "btn_dark", 0, -h / 2 + 62, w - 140, 64, i18n.t("RELIC_SKIP"), 22, function()
@@ -663,12 +665,12 @@ B.new_squad = function(app, root, data)
 	local y = cy - card_h / 2 - 118
 	if sq.skill then
 		local sk = ui.slice(p, "panel_dark", 0, y, w - 70, 92, ui.WHITE, 16)
-		local rx = -w / 2 + 76
+		local rx = -w / 2 + 74
 		ui.box(sk, "rune_bg", rx, 0, 48, 48)
 		local gem = ui.box(sk, ui.gem_sprite(sq.color), rx, 0, 36, 36)
 		gui.set_alpha(gem, 0.5)
-		ui.label(sk, i18n.t("SK_" .. sq.skill.id), -w / 2 + 114, 15, 19, ui.DIAMOND, w - 214, { pivot = gui.PIVOT_W })
-		ui.label(sk, i18n.t("SKILL_CHARGE_HINT", { n = squads.skill_cost(sq.id) }), -w / 2 + 114, -17, 15, ui.DIM, w - 214, { pivot = gui.PIVOT_W })
+		ui.label(sk, i18n.t("SK_" .. sq.skill.id), -w / 2 + 122, 15, 19, ui.DIAMOND, w - 214, { pivot = gui.PIVOT_W })
+		ui.label(sk, i18n.t("SKILL_CHARGE_HINT", { n = squads.skill_cost(sq.id) }), -w / 2 + 122, -17, 15, ui.DIM, w - 214, { pivot = gui.PIVOT_W })
 		ui.after(0.45, function()
 			gui.set_alpha(gem, 1)
 			ui.ring(sk, rx, 0, 96, ui.GEM_COLOR[sq.color] or ui.GOLD, 0.35)
@@ -694,13 +696,13 @@ end
 
 -- ---------------------------------------------------------------- PvP search
 B.pvp_search = function(app, root, data)
-	local p, w, h = panel(root, app, 560, 520, i18n.t("PVP"))
+	local p, w, h = panel(root, app, 560, 560, i18n.t("PVP"))
 	local opp = data.opp
 	local rays = ui.glow(ui.box(p, "rays", 0, 40, 380, 380, V4(0.85, 0.4, 0.5, 0.3)))
 	ui.spin(rays, 4)
 	local face = ui.box(p, "face_hero", 0, 50, 150, 150, V4(0.3, 0.3, 0.4, 1))
 	local name = ui.text(p, i18n.t("PVP_SEARCH"), 0, -80, 26, ui.BONE)
-	local NAMES = { "...", "ShadowFang", "Valkor", "Morwen", "IronCrow", "Zarek", "Hexa" }
+	local NAMES = { "...", "ShadowFang", "Valkor", "Morwen", "IronCrow", "Zarek", "Hexa" } -- reel before the rival appears
 	for k = 1, 6 do
 		ui.after(k * 0.14, function()
 			gui.set_text(name, NAMES[(k % #NAMES) + 1])
@@ -723,71 +725,98 @@ B.pvp_search = function(app, root, data)
 		ui.btn(p, "btn_crimson", 0, -h / 2 + 64, w - 160, 76, i18n.t("FIGHT"), 30, function()
 			app.close_popup(true)
 			app.launch_pvp(opp)
-		end, { icon = "icon_pvp", icon_size = 46, pulse = true })
+		end, { icon = "icon_pvp", icon_size = 46, pulse = true, id = "fight" })
+		-- the rival is a computer army matched to the player: say so
+		ui.label(p, i18n.t("ARENA_NOTE"), 0, -164, 15, ui.DIM, w - 60)
 	end)
 end
 
 -- ---------------------------------------------------------------- stage info
+-- Your strength against the enemy's, coloured by the odds.
+local function strength_line(p, y, w, need)
+	local mine = progress.rating()
+	local col = mine >= need and ui.GREEN or (mine >= need * 0.85 and ui.YELLOW or ui.RED)
+	ui.label(p, i18n.t("POWER_VS", { a = mine, b = need }), 0, y, 20, col, w - 60)
+end
+
+local function boss_mod_box(p, y, w, mod)
+	local mp = ui.slice(p, "card_rare", 0, y, w - 70, 42, ui.WHITE, 12)
+	ui.label(mp, i18n.t("BOSS_MOD_" .. mod) .. ": " .. i18n.t("BOSS_MODD_" .. mod), 0, 1, 15, ui.GOLD, w - 90)
+end
+
 B.stage = function(app, root, data)
-	local stg = campaign.get_stage(data.id)
+	local d = progress.data
+	local heroic = data.heroic == true
+	local f = fights.campaign(data.id, heroic)
+	local stg = f.opp
 	local biome = campaign.BIOMES[stg.zone]
-	local p, w, h = panel(root, app, 600, 740 + (stg.boss_mod and 46 or 0), i18n.t("STAGE_FMT", { n = stg.id }))
+	local first
+	if heroic then first = stg.id > #d.heroic else first = stg.id >= d.max_stage_unlocked end
+	local ph = 700 + (stg.waves and 42 or 0) + (stg.boss_mod and 50 or 0) + (f.weak and 32 or 0)
+	local p, w, h = panel(root, app, 600, ph, i18n.t(heroic and "HEROIC_STAGE_FMT" or "STAGE_FMT", { n = stg.id }))
 	close_btn(app, p, w, h)
-	local top = h / 2 - 70
-	ui.label(p, i18n.t(biome.name_key), 0, top - 10, 20, ui.hex(biome.tint), w - 80)
-	local arena = ui.box(p, "arena_bg", 0, top - 140, w - 60, 200, ui.hex(biome.tint))
+	local y = h / 2 - 78
+	ui.label(p, i18n.t(biome.name_key), 0, y, 20, ui.hex(biome.tint), w - 80)
+	y = y - 106
+	local arena = ui.box(p, "arena_bg", 0, y, w - 60, 170, ui.hex(biome.tint))
 	gui.set_alpha(arena, 0.7)
-	ui.box(p, "vignette", 0, top - 140, w - 60, 200, V4(1, 1, 1, 0.8))
-	local face = ui.box(p, stg.face, -w / 2 + 110, top - 140, 140, 140)
+	ui.box(p, "vignette", 0, y, w - 60, 170, V4(1, 1, 1, 0.8))
+	local face = ui.box(p, stg.face, -w / 2 + 110, y, 136, 136)
 	ui.bob(face, 4, 0.9)
 	if stg.boss then
-		local tag = ui.slice(p, "btn_crimson", -w / 2 + 110, top - 52, 100, 32, ui.WHITE, 12)
+		local tag = ui.slice(p, "btn_crimson", -w / 2 + 110, y + 78, 100, 32, ui.WHITE, 12)
 		ui.text(tag, i18n.t("BOSS"), 0, 2, 17, ui.WHITE)
 	end
 	for i, col in ipairs(config.ATTACK_COLORS) do
 		local sq = squads.get(stg.squads[col].id)
-		local x = -10 + (i - 1) * 110
-		local a = ui.icon(p, sq.sprite, x, top - 140, 96)
+		local a = ui.icon(p, sq.sprite, -10 + (i - 1) * 110, y, 96)
 		gui.set_scale(a, V3(-1, 1, 1))
 	end
-	local y = top - 270
+	y = y - 112
 	ui.label(p, i18n.t(stg.name_key), 0, y, 28, ui.BONE, w - 60)
-	y = y - 46
+	y = y - 44
 	ui.box(p, "icon_heart", -150, y, 34, 34)
 	ui.text(p, tostring(stg.hp), -96, y, 24, ui.BONE)
 	ui.box(p, "icon_move_orb", 40, y, 30, 30)
 	ui.text(p, i18n.t("MOVES_FMT", { n = stg.moves }), 120, y, 22, ui.BONE)
-	y = y - 46
+	y = y - 42
 	if stg.waves then
 		local wp = ui.slice(p, "card_epic", 0, y, 280, 34, ui.WHITE, 12)
 		ui.text(wp, i18n.t("WAVES_FMT", { n = #stg.waves }), 0, 2, 19, ui.WHITE)
 		y = y - 42
 	end
 	if stg.boss_mod then
-		local mp = ui.slice(p, "card_rare", 0, y - 4, w - 70, 44, ui.WHITE, 12)
-		ui.label(mp, i18n.t("BOSS_MOD_" .. stg.boss_mod) .. ": " .. i18n.t("BOSS_MODD_" .. stg.boss_mod), 0, 1, 15, ui.GOLD, w - 90)
+		boss_mod_box(p, y - 4, w, stg.boss_mod)
 		y = y - 50
 	end
-	local lvl = campaign.expected_build(stg.id)
-	ui.label(p, i18n.t("RECOMMENDED", { n = lvl }), 0, y, 18, ui.DIM, w - 60)
-	y = y - 56
-	-- Rewards
-	local rb = ui.slice(p, "panel_dark", 0, y, w - 60, 76, ui.WHITE, 16)
-	widgets.reward_row(rb, { gold = stg.gold, chest = stg.chest }, -40, 0, 40)
-	if stg.boss and stg.id >= (progress.data.max_stage_unlocked or 1) then
-		ui.box(rb, "icon_diamond", (w - 60) / 2 - 90, 0, 36, 36)
-		ui.text(rb, "+10", (w - 60) / 2 - 44, 0, 22, ui.DIAMOND)
+	strength_line(p, y, w, campaign.rating(stg.id, heroic))
+	y = y - 32
+	if f.weak then
+		ui.label(p, i18n.t("WEAKENED", { n = math.floor(f.weak * 100 + 0.5) }), 0, y, 17, ui.GREEN, w - 60)
+		y = y - 32
 	end
-	y = y - 80
-	local stars = progress.stage_stars(stg.id)
+	-- Rewards of this very fight: a replay pays half the gold and a wooden chest while the daily limit lasts
+	y = y - 24
+	local rb = ui.slice(p, "panel_dark", 0, y, w - 60, 72, ui.WHITE, 16)
+	local rw = { gold = math.floor(stg.gold * (first and 1 or config.REPLAY_GOLD) + 0.5) }
+	if first then
+		rw.chest = stg.chest
+		if heroic then rw.diamonds = stg.boss and config.HEROIC.boss_diamonds or config.HEROIC.first_diamonds
+		elseif stg.boss then rw.diamonds = config.BOSS_DIAMONDS end
+	elseif progress.win_chests_left() > 0 then
+		rw.chest = "wood"
+	end
+	widgets.reward_row(rb, rw, 0, 0, 38)
+	y = y - 72
+	local stars = heroic and (d.heroic[stg.id] or 0) or progress.stage_stars(stg.id)
 	for k = 1, 3 do
-		ui.box(p, k <= stars and "icon_star" or "icon_star_empty", (k - 2) * 64, y, 56, 56)
+		ui.box(p, k <= stars and "icon_star" or "icon_star_empty", (k - 2) * 60, y, 52, 52)
 	end
-	ui.label(p, i18n.t("STARS_HINT"), 0, y - 44, 15, ui.DIM, w - 60)
-	ui.btn(p, stg.boss and "btn_crimson" or "btn_gold", 0, -h / 2 + 60, w - 140, 84, i18n.t("FIGHT"), 32, function()
+	ui.label(p, i18n.t("STARS_HINT"), 0, y - 40, 15, ui.DIM, w - 60)
+	ui.btn(p, stg.boss and "btn_crimson" or "btn_gold", 0, -h / 2 + 58, w - 140, 80, i18n.t("FIGHT"), 32, function()
 		app.close_popup(true)
-		app.start_campaign(stg.id)
-	end, { icon = "icon_pvp", icon_size = 48, pulse = true })
+		app.start_campaign(stg.id, false, heroic or nil)
+	end, { icon = "icon_pvp", icon_size = 48, pulse = true, id = "fight" })
 end
 
 -- ---------------------------------------------------------------- daily trial
@@ -818,8 +847,7 @@ B.trial = function(app, root)
 	ui.text(p, i18n.t("MOVES_FMT", { n = boss.moves }), 120, y, 22, ui.BONE)
 	y = y - (boss.boss_mod and 44 or 66)
 	if boss.boss_mod then
-		local mp = ui.slice(p, "card_rare", 0, y, w - 70, 42, ui.WHITE, 12)
-		ui.label(mp, i18n.t("BOSS_MOD_" .. boss.boss_mod) .. ": " .. i18n.t("BOSS_MODD_" .. boss.boss_mod), 0, 1, 15, ui.GOLD, w - 90)
+		boss_mod_box(p, y, w, boss.boss_mod)
 		y = y - 54
 	end
 	-- Reward preview: the streak raises diamonds; every 3rd day in a row pays a royal chest.
@@ -835,7 +863,7 @@ B.trial = function(app, root)
 	ui.btn(p, "btn_crimson", 0, -h / 2 + 60, w - 140, 84, i18n.t("FIGHT"), 32, function()
 		app.close_popup(true)
 		app.start_trial()
-	end, { icon = "icon_pvp", icon_size = 48, pulse = true })
+	end, { icon = "icon_pvp", icon_size = 48, pulse = true, id = "fight" })
 end
 
 -- ---------------------------------------------------------------- trophy road
@@ -940,7 +968,7 @@ B.reward = function(app, root, data)
 		local r = data.reward or {}
 		if r.gold then hub_collect(app, "gold", app.vw / 2, app.vh / 2, 8) end
 		if r.diamonds then hub_collect(app, "diamond", app.vw / 2, app.vh / 2, 6) end
-	end, { pulse = true })
+	end, { pulse = true, id = "claim" })
 end
 
 B.levelup = function(app, root, data)
@@ -977,7 +1005,7 @@ B.levelup = function(app, root, data)
 		end)
 		local rows = {
 			{ "icon_sword", i18n.t("STAT_DMG"), squads.power(sq.id, old), squads.power(sq.id, c.level), ui.GOLD },
-			{ "icon_heart", i18n.t("STAT_CMD_HP"), config.commander_hp(math.max(1, (d.commander_lvl or 1) - 1), d.max_moves, d.prestige), progress.hero_hp(), ui.GREEN },
+			{ "icon_heart", i18n.t("STAT_CMD_HP"), progress.hero_hp(math.max(1, d.commander_lvl - 1)), progress.hero_hp(), ui.GREEN },
 		}
 		for i, r in ipairs(rows) do
 			local ry = -50 - (i - 1) * 66
@@ -987,18 +1015,17 @@ B.levelup = function(app, root, data)
 			ui.label(row, r[2], -rw / 2 + 64, 0, 19, ui.DIM, 170, { pivot = gui.PIVOT_W })
 			local val = ui.text(row, tostring(r[3]), rw / 2 - 60, 0, 26, ui.BONE)
 			ui.count_up(val, r[3], r[4], 0.6)
-			ui.after(0.7, function() gui.set_color(val, r[5]); ui.pop(val, 1.4, 1, 0.25) end)
+			local vs = 26 / ui.FONT_SIZE
+			ui.after(0.7, function() gui.set_color(val, r[5]); ui.pop(val, 1.4 * vs, vs, 0.25) end)
 			ui.text(row, "+" .. (r[4] - r[3]), rw / 2 - 140, 0, 20, ui.GREEN)
 		end
 	end
 	ui.btn(p, "btn_gold", 0, -h / 2 + 62, w - 180, 76, i18n.t("CONTINUE"), 26, function()
 		app.close_popup()
-		if d.onboarding_done and d.onboarding_step == 2 and not d.tut_finished then
-			d.tut_finished = true
-			progress.save()
+		if data.kind == "card" and d.stats.upgrades == 1 then -- the first upgrade ends the tutorial: back to the fights
 			app.set_tab("home")
 		end
-	end)
+	end, { id = "continue" })
 end
 
 B.league = function(app, root)
@@ -1017,16 +1044,17 @@ end
 B.profile = function(app, root)
 	local d = progress.data
 	local s = d.stats
-	local p, w, h = panel(root, app, 560, 660, i18n.t("PROFILE"))
+	local p, w, h = panel(root, app, 560, 720, i18n.t("PROFILE"))
 	close_btn(app, p, w, h)
 	ui.box(p, "face_hero", 0, h / 2 - 140, 130, 130)
 	ui.label(p, i18n.t("COMMANDER_LVL", { n = d.commander_lvl }), 0, h / 2 - 230, 26, ui.GOLD, w - 60)
 	local rows = {
+		{ "icon_sword", i18n.t("STAT_POWER"), progress.rating() },
 		{ "icon_heart", i18n.t("STAT_HP"), progress.hero_hp() },
 		{ "icon_pvp", i18n.t("STAT_BATTLES"), s.battles or 0 },
 		{ "icon_trophy", i18n.t("STAT_WINS"), (s.wins or 0) .. ((s.battles or 0) > 0 and ("  (" .. math.floor((s.wins or 0) / s.battles * 100) .. "%)") or "") },
 		{ "icon_fire", i18n.t("STAT_STREAK"), d.best_streak or 0 },
-		{ "icon_star", i18n.t("STAT_STARS"), progress.total_stars() .. " / " .. campaign.COUNT * 3 },
+		{ "icon_star", i18n.t("STAT_STARS"), progress.total_stars() .. " / " .. campaign.COUNT * 3 * (progress.heroic_unlocked() and 2 or 1) },
 		{ "icon_prestige", i18n.t("STAT_PRESTIGE"), d.max_prestige or 0 },
 		{ "chest_wood", i18n.t("STAT_CHESTS"), s.chests or 0 },
 	}
@@ -1048,22 +1076,22 @@ local function settings_body(app, p, w, h, kind)
 		audio.set(d.sound, d.music)
 		progress.save()
 		app.open_popup(kind)
-	end, { icon = d.sound and "icon_sound" or "icon_sound_off", icon_size = 40 })
+	end, { icon = d.sound and "icon_sound" or "icon_sound_off", icon_size = 40, id = "sound" })
 	ui.btn(p, "btn_dark", half / 2 + 10, y, half, 70, i18n.t("MUSIC"), 22, function()
 		d.music = not d.music
 		audio.set(d.sound, d.music)
 		progress.save()
 		app.open_popup(kind)
-	end, { icon = d.music and "icon_music" or "icon_music_off", icon_size = 40 })
+	end, { icon = d.music and "icon_music" or "icon_music_off", icon_size = 40, id = "music" })
 	ui.btn(p, "btn_dark", 0, y - 90, w - 80, 70, i18n.t("LANGUAGE") .. ": " .. i18n.NAMES[i18n.lang], 22, function()
 		app.open_popup("language", { from = kind })
-	end, { icon = "icon_globe", icon_size = 40 })
+	end, { icon = "icon_globe", icon_size = 40, id = "language" })
 	return y - 180
 end
 
--- Language picker: 10 Poki locales the bundled font can render (see main/modules/i18n.lua).
+-- Language picker: 10 locales the bundled font can render (see main/modules/i18n.lua).
 B.language = function(app, root, data)
-	local p, w, h = panel(root, app, 620, 640, i18n.t("LANGUAGE"))
+	local p, w, h = panel(root, app, 620, 540, i18n.t("LANGUAGE"))
 	local from = data.from or "settings"
 	close_btn(app, p, w, h, function() app.open_popup(from) end)
 	local cols, gap, bh = 2, 14, 68
@@ -1085,16 +1113,16 @@ B.language = function(app, root, data)
 			progress.save()
 			-- Rebuild the screen under the popup so every label switches language.
 			app.refresh_then_popup(from)
-		end, { icon = active and "icon_check" or nil, icon_size = 34 })
+		end, { icon = active and "icon_check" or nil, icon_size = 34, id = "lang_" .. code })
 	end
 	return p
 end
 
 B.settings = function(app, root)
-	local p, w, h = panel(root, app, 560, 460, i18n.t("SETTINGS"))
+	local p, w, h = panel(root, app, 560, 400, i18n.t("SETTINGS"))
 	close_btn(app, p, w, h)
 	settings_body(app, p, w, h, "settings")
-	ui.label(p, "Gem Vanguard v" .. sys.get_config_string("project.version", "1.0"), 0, -h / 2 + 40, 15, ui.DIM, w - 60)
+	ui.label(p, i18n.t("TITLE") .. " v" .. sys.get_config_string("project.version", "1.0"), 0, -h / 2 + 40, 15, ui.DIM, w - 60)
 end
 
 B.pause = function(app, root)
@@ -1103,13 +1131,15 @@ B.pause = function(app, root)
 	local y = settings_body(app, p, w, h, "pause")
 	ui.btn(p, "btn_gold", 0, y - 10, w - 80, 80, i18n.t("RESUME"), 28, function()
 		app.resume_battle()
-	end, { icon = "icon_play", icon_size = 40 })
+	end, { icon = "icon_play", icon_size = 40, id = "resume" })
 	ui.btn(p, "btn_crimson", 0, y - 110, w - 80, 64, i18n.t("SURRENDER"), 22, function()
 		app.close_popup(true)
 		if app.session then app.session.status = "lose"; app.session.revived = true end
 		app.on_battle_end(false)
-	end)
+	end, { id = "surrender" })
 end
+
+meta_popups.register(B, { panel = panel, close_btn = close_btn })
 
 -- ---------------------------------------------------------------- entry points
 function M.build(app, popup)
@@ -1122,14 +1152,14 @@ end
 function M.on_back(app)
 	local kind = app.popup and app.popup.kind
 	if kind == "win" then
-		if progress.data.onboarding_step == 0 then
-			app.next_stage()
+		if not progress.data.onboarding_done and progress.data.onboarding_step == 0 then
+			app.next_stage(app.popup.data and app.popup.data.stage_id)
 		else
 			app.close_popup(true)
 			app.show_hub("home")
 		end
 	elseif kind == "lose" then
-		if progress.data.onboarding_step == 0 then app.retry_battle() else app.leave_battle() end
+		if not progress.data.onboarding_done and progress.data.onboarding_step == 0 then app.retry_battle() else app.leave_battle() end
 	elseif kind == "pause" then
 		app.resume_battle()
 	elseif kind == "new_squad" then
@@ -1144,7 +1174,7 @@ function M.on_back(app)
 		end
 	elseif kind == "language" then
 		app.open_popup(app.popup.data and app.popup.data.from or "settings")
-	elseif kind == "pvp_search" or kind == "chest" then
+	elseif kind == "save_error" or kind == "chest" then
 		return
 	else
 		app.close_popup()

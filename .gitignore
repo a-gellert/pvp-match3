@@ -5,8 +5,10 @@
 /out_smoke
 /out
 poki.zip
+/dist
 preview_*.png
 .DS_Store
 Thumbs.db
 /pvp
 /out_locale
+/out_qa

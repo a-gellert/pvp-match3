@@ -12,7 +12,6 @@ local campaign = require "main.modules.campaign"
 local i18n = require "main.modules.i18n"
 local audio = require "main.modules.audio"
 local loader = require "main.modules.loader"
-local poki = require "main.modules.poki"
 local progress = require "main.modules.progress"
 
 local M = {}
@@ -758,15 +757,16 @@ function M.build(app, parent)
 	local acx, acy, aw, ah = st.arena_cx, st.arena_cy, st.arena_w, st.arena_h
 
 	-- ---- top bar: pause | speed toggle | stage + enemy name | round
-	ui.btn(st.root, "btn_round", cx0 + 38, st.top_y, 62, 62, "", 20, function() app.pause() end, { icon = "icon_pause", icon_size = 30 })
+	ui.btn(st.root, "btn_round", cx0 + 38, st.top_y, 62, 62, "", 20, function() app.pause() end, { icon = "icon_pause", icon_size = 30, id = "pause" })
 	local _, speed_b = ui.btn(st.root, "btn_round", cx0 + 108, st.top_y, 62, 62, "x" .. st.speed, 22, function()
 		M.toggle_speed()
-	end, { text_color = st.speed == 2 and ui.GOLD or ui.BONE })
+	end, { text_color = st.speed == 2 and ui.GOLD or ui.BONE, id = "speed" })
 	st.speed_btn = speed_b
 	local stage_str = s.mode == "pvp" and i18n.t("PVP")
 		or s.mode == "trial" and i18n.t("TRIAL")
+		or s.mode == "abyss" and i18n.t("ABYSS_FLOOR", { n = s.floor or 1 })
 		or s.mode == "survival" and i18n.t("SURVIVAL_BATTLE_FMT", { a = s.survival_step or 1, b = s.survival_total or config.SURVIVAL.battles })
-		or (i18n.t("STAGE_FMT", { n = s.stage_id }) .. (campaign.get_stage(s.stage_id).boss and ("  " .. i18n.t("BOSS")) or ""))
+		or (i18n.t(s.heroic and "HEROIC_STAGE_FMT" or "STAGE_FMT", { n = s.stage_id }) .. (campaign.get_stage(s.stage_id).boss and ("  " .. i18n.t("BOSS")) or ""))
 	local title_w = (cx1 - cx0) - 360
 	st.title_w = title_w
 	ui.label(st.root, stage_str, acx, st.top_y + 12, 26, ui.BONE, title_w)
@@ -882,7 +882,7 @@ function M.build(app, parent)
 		st.boost_pos[kind] = { x = bx, y = st.boost_y, w = bwid, h = 74 }
 		ui.btn(st.root, "btn_dark", bx, st.boost_y, bwid, 74, i18n.t("BOOST_" .. kind), 20, function()
 			M.on_booster_tap(kind)
-		end, { icon = config.BOOSTERS[kind].sprite, icon_size = 52 })
+		end, { icon = config.BOOSTERS[kind].sprite, icon_size = 52, id = "boost_" .. kind })
 	end
 
 	st.hud = ui.pane(st.root, 0, 0)
@@ -1936,7 +1936,6 @@ function M.on_booster_tap(kind)
 		st.app.buy_booster_ad(kind)
 		return
 	end
-	poki.gameplay_start()
 	if kind == "hammer" then
 		st.hammer_mode = not st.hammer_mode
 		if st.hammer_mode then
@@ -1949,7 +1948,7 @@ function M.on_booster_tap(kind)
 		ui.float_text(st.fx_layer, i18n.t("MAX"), st.boost_pos[kind].x, st.boost_y + 60, 22, ui.RED, 30)
 		return
 	end
-	if battle.use_booster(s, kind) then M.process() end
+	if battle.use_booster(s, kind) then st.app.boosters_changed(); M.process() end
 end
 
 local function bounce_invalid(r1, c1, r2, c2)
@@ -2325,10 +2324,9 @@ function M.touch_start(x, y)
 	if not can_act() then return end
 	local r, c = screen_to_cell(x, y)
 	if not r then return end
-	poki.gameplay_start()
 	if st.hammer_mode then
 		st.hammer_mode = false
-		if battle.use_booster(st.session, "hammer", r, c) then M.process() else M.refresh_hud() end
+		if battle.use_booster(st.session, "hammer", r, c) then st.app.boosters_changed(); M.process() else M.refresh_hud() end
 		return
 	end
 	local logic_g = st.session.board.grid[r][c]

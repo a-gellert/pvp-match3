@@ -1,194 +1,298 @@
-// Browser smoke test: serves a web bundle, mocks the Poki SDK, drives Edge/Chrome over CDP.
-// Usage:
-//   node tools/web_smoke.js <bundle_dir> <out_dir> [--size=405x720] [--screen=home|cards|map|shop|quests|battle|pvp|chest|win|road|stage|trial|trial_battle|trial_win|settings|language]
-//        [--secs=7] [--lang=ru] [--pokilang=de] [--fresh=1] [--cfg=pvp.autoplay=1] [--steps="wait:2;click:200,640;shot:after;drag:100,300,160,300"]
-// --lang forces progress.data.lang; --pokilang is what the mocked PokiSDK.getLanguage() returns
-// (pass --lang= to test first-run detection from the Poki SDK).// Without --steps it waits --secs and saves <screen>_<WxH>.png. Lua errors (ERROR:SCRIPT) are counted.
+// Проверка веб-сборки в невидимом браузере: поднимает локальный сервер, водит Edge/Chrome по CDP,
+// считает ошибки Lua и JS, снимает экраны. Один браузер на весь прогон, сценарии идут подряд.
+//
+//   node tools/web_smoke.js <папка сборки> <куда снимки> [ключи] --steps="ready;tap:battle;wait:1;shot:fight"
+//   node tools/web_smoke.js <папка сборки> <куда снимки> --list=tools/web/scenarios.json [--only=pass,shop]
+//
+// Ключи (они же поля сценария в --list): size=720x1280  lang=ru  screen=<pvp.debug_screen>  cfg=pvp.debug_popup=pass,...
+//   fresh=1 (новый профиль, по умолчанию)  f=<флаги подставной площадки, см. tools/web/fake_platform.js>
+//   save='{...}' или @файл.json (сохранение в облаке)  paid=<id оплаченных, но не выданных покупок>  dpr=1
+// Шаги: ready - дождаться игры | wait:<с> | until:<js>,<с> - ждать условия | shot:<имя> | tap:<кнопка из window.__game.buttons>
+//   click:<x>,<y> | hold:<x>,<y>,<мс> | drag:<x1>,<y1>,<x2>,<y2> | key:<клавиша> | size:<w>,<h> | hide | show | fps | prof:<мс> | reload
+//   monkey:<с>,<зерно> - случайные нажатия, ищет падения | expect:<js> - ошибка, если не истина | js:<выражение> - напечатать | play:<с> - играть ходами до конца боя
+// SMOKE_SOFT=1 - программная отрисовка (машина без видеокарты), SMOKE_VERBOSE=1 - весь журнал браузера.
+// Сообщения площадке собраны в window.__log. Код выхода 1 - были ошибки.
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const [, , BUNDLE, OUT, ...rest] = process.argv;
-const opt = { size: '405x720', secs: '7', screen: '', lang: 'ru', fresh: '1', steps: '', pokilang: 'en' };
-for (const a of rest) {
-  const m = a.match(/^--(\w+)=(.*)$/);
-  if (m) opt[m[1]] = m[2];
+if (!BUNDLE || !OUT || OUT.startsWith('--')) {
+  console.error('usage: node tools/web_smoke.js <bundle_dir> <out_dir> [--steps=... | --list=file.json]');
+  process.exit(2);
 }
-const [VW, VH] = opt.size.split('x').map(Number);
+const DEF = { size: '720x1280', lang: 'ru', screen: '', cfg: '', fresh: '1', f: '', save: '', paid: '', dpr: '1', steps: 'ready;wait:1.5;shot:boot' };
+const cli = {};
+for (const a of rest) {
+  const m = a.match(/^--(\w+)(?:=([\s\S]*))?$/);
+  if (m) cli[m[1]] = m[2] === undefined ? '1' : m[2];
+}
+let list = [{ name: 'run', ...cli }];
+if (cli.list) {
+  const { list: file, only, ...common } = cli;
+  list = JSON.parse(fs.readFileSync(file, 'utf8')).map(s => ({ ...s, ...common }));
+  if (only) list = list.filter(s => only.split(',').includes(s.name));
+}
 const PORT = 8760 + Math.floor(Math.random() * 400);
 const DBG_PORT = 9360 + Math.floor(Math.random() * 400);
-const BROWSER = (process.env.BROWSER_PATH && fs.existsSync(process.env.BROWSER_PATH) ? process.env.BROWSER_PATH : null) || [
+const BROWSER = [process.env.BROWSER_PATH,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-  ...(() => {
-    try {
-      const coreDir = 'C:/Program Files (x86)/Microsoft/EdgeCore';
-      if (fs.existsSync(coreDir)) {
-        const sub = fs.readdirSync(coreDir).filter(f => fs.existsSync(path.join(coreDir, f, 'msedge.exe'))).pop();
-        if (sub) return [path.join(coreDir, sub, 'msedge.exe')];
-      }
-    } catch {}
-    return [];
-  })(),
+  '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 ].find(p => p && fs.existsSync(p));
-
 if (!BROWSER) { console.error('No Edge/Chrome found'); process.exit(1); }
+if (!fs.existsSync(path.join(BUNDLE, 'index.html'))) { console.error('нет сборки: ' + BUNDLE); process.exit(1); }
 fs.mkdirSync(OUT, { recursive: true });
 
-const POKI_MOCK = `<script>
-window.PokiSDK = {
-  init: () => Promise.resolve(),
-  gameLoadingProgress() {}, gameLoadingFinished() { console.log('[poki] loaded'); },
-  gameplayStart() { console.log('[poki] gameplayStart'); },
-  gameplayStop() { console.log('[poki] gameplayStop'); },
-  commercialBreak(cb) { console.log('[poki] commercialBreak'); if (cb) cb(); return Promise.resolve(); },
-  rewardedBreak() { console.log('[poki] rewardedBreak'); return Promise.resolve(true); },
-  measure(a, b, c) { console.log('[poki] measure', a, b, c); },
-  setDebug() {}, captureError(e) { console.log('[poki] err', e); },
-  getURLParam() { return null; }, getDeviceInfo() { return { category: 'mobile' }; }, movePill() {},
-  getLanguage() { return '__POKI_LANGUAGE__'; },
-};
-window.addEventListener('load', () => setTimeout(() => { if (window.poki_sdk_loaded) poki_sdk_loaded(); }, 40));
-</script>`;
-
-function patchedIndex() {
+let cur = { ...DEF };
+function page() {
   let html = fs.readFileSync(path.join(BUNDLE, 'index.html'), 'utf8');
-  html = html.replace(/<script[^>]*poki-sdk[^>]*><\/script>/, POKI_MOCK.replace('__POKI_LANGUAGE__', opt.pokilang));
   const args = [];
-  if (opt.fresh === '1') args.push('--config=pvp.fresh=1');
-  if (opt.screen) args.push(`--config=pvp.debug_screen=${opt.screen}`);
-  if (opt.lang) args.push(`--config=pvp.lang=${opt.lang}`);
-  // Extra engine config, e.g. --cfg=pvp.autoplay=1,pvp.time_offset=3600
-  if (opt.cfg) for (const kv of opt.cfg.split(',')) args.push(`--config=${kv}`);
-  const re = /(<script id=["']engine-setup["'] type=["']text\/javascript["']>)/;
+  if (cur.fresh === '1' && !cur.save) args.push('--config=pvp.fresh=1');
+  if (cur.screen) args.push(`--config=pvp.debug_screen=${cur.screen}`);
+  for (const kv of cur.cfg.split(',').filter(Boolean)) args.push(`--config=${kv}`);
+  const re = /(<script id=["']engine-setup["'][^>]*>)/;
   if (!re.test(html)) console.error('WARN: engine-setup script tag not found, parameters not injected');
   html = html.replace(re, `$1\nCUSTOM_PARAMETERS["engine_arguments"] = ${JSON.stringify(args)};`);
-  return html;
+  const save = cur.save.startsWith('@') ? fs.readFileSync(cur.save.slice(1), 'utf8') : cur.save;
+  const flags = Object.fromEntries(cur.f.split(',').filter(Boolean).map(x => [x, 1]));
+  const boot = `<script>
+// отладочный движок зовёт getError после каждой команды и ждёт видеокарту: без этого 5 кадров вместо 30
+if (window.WebGL2RenderingContext) WebGL2RenderingContext.prototype.getError = function () { return 0; };
+window.__smoke = 1; window.__log = []; window.__f = ${JSON.stringify(flags)}; window.__lang = ${JSON.stringify(cur.lang)};
+window.__paid = ${JSON.stringify(cur.paid.split(',').filter(Boolean))};
+${save ? `window.__cloud = { progress: ${save} };` : ''}
+Object.defineProperty(navigator, 'language', { get: function () { return ${JSON.stringify(cur.lang)}; } });
+${fs.readFileSync(path.join(__dirname, 'web', 'fake_platform.js'), 'utf8')}
+</script>`;
+  return html.replace('<head>', '<head>\n' + boot).replace('if (engineStarted) return;', 'if (engineStarted) return; __spy();');
 }
 
-const MIME = { '.html': 'text/html', '.js': 'application/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.wav': 'audio/wav' };
+const MIME = {
+  '.html': 'text/html', '.js': 'application/javascript', '.wasm': 'application/wasm', '.css': 'text/css',
+  '.png': 'image/png', '.json': 'application/json', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.jpg': 'image/jpeg',
+};
+const root = path.resolve(BUNDLE);
 const srv = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
   if (url === '/' || url === '/index.html') {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(patchedIndex());
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+    res.end(page());
     return;
   }
-  const fp = path.join(BUNDLE, url);
-  if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+  const fp = path.resolve(path.join(root, url));
+  if (fp.startsWith(root) && fs.existsSync(fp) && fs.statSync(fp).isFile()) {
     res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream' });
     fs.createReadStream(fp).pipe(res);
-  } else { res.writeHead(404); res.end(); }
+    return;
+  }
+  if (!/favicon/.test(url)) console.log('[404]', url);
+  res.writeHead(404); res.end();
 });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 srv.listen(PORT, '127.0.0.1', async () => {
   const userData = path.resolve(OUT, '_prof_' + PORT);
   const proc = spawn(BROWSER, [
-    '--headless=new', '--disable-gpu', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${DBG_PORT}`,
-    `--window-size=${VW},${VH}`, `--user-data-dir=${userData}`,
-    '--no-first-run', '--no-default-browser-check', `http://127.0.0.1:${PORT}/`,
+    '--headless=new', ...(process.env.SMOKE_SOFT ? ['--disable-gpu', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11']),
+    '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${DBG_PORT}`,
+    '--window-size=1280,1280', `--user-data-dir=${userData}`,
+    '--no-first-run', '--no-default-browser-check', 'about:blank',
   ], { stdio: 'ignore' });
-
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const kill = () => {
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+    else proc.kill('SIGKILL');
+  };
   let ws;
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 40 && !ws; i++) {
     await sleep(250);
     try {
-      const list = await (await fetch(`http://127.0.0.1:${DBG_PORT}/json`)).json();
-      const page = list.find(t => t.type === 'page');
-      if (page) { ws = new WebSocket(page.webSocketDebuggerUrl); break; }
+      const t = (await (await fetch(`http://127.0.0.1:${DBG_PORT}/json`)).json()).find(x => x.type === 'page');
+      if (t) ws = new WebSocket(t.webSocketDebuggerUrl);
     } catch {}
   }
-  if (!ws) { proc.kill(); srv.close(); console.error('CDP connect failed'); process.exit(1); }
+  if (!ws) { kill(); srv.close(); console.error('CDP connect failed'); process.exit(1); }
 
-  let msgId = 0;
-  let luaErrors = 0;
+  let msgId = 0, errors = 0;
+  const waiting = new Map();
   const cdp = (method, params = {}) => new Promise(res => {
     const id = ++msgId;
-    const onMsg = ev => {
-      const d = JSON.parse(ev.data);
-      if (d.id === id) { ws.removeEventListener('message', onMsg); res(d.result); }
-    };
-    ws.addEventListener('message', onMsg);
+    waiting.set(id, res);
     ws.send(JSON.stringify({ id, method, params }));
   });
   ws.addEventListener('message', ev => {
     const d = JSON.parse(ev.data);
+    if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d.result); waiting.delete(d.id); return; }
     if (d.method === 'Runtime.consoleAPICalled') {
-      const line = d.params.args.map(a => a.value || a.description).join(' ');
-      if (/ERROR|WARNING:SCRIPT|stack traceback/.test(line)) { luaErrors++; console.log('[console]', line); }
-      else if (process.env.SMOKE_VERBOSE || /\[poki\]/.test(line)) console.log('[console]', line.trim());
+      const line = d.params.args.map(a => (a.value !== undefined ? a.value : a.description)).join(' ').trim();
+      if (/ERROR:[A-Z]+|WARNING:SCRIPT|stack traceback|attempt to (index|call|perform|compare|concatenate)/.test(line)) {
+        errors++;
+        console.log('[lua-err]', line.slice(0, 900));
+      } else if (process.env.SMOKE_VERBOSE) console.log('[console]', line);
     } else if (d.method === 'Runtime.exceptionThrown') {
-      luaErrors++;
-      console.error('[js-err]', d.params.exceptionDetails.text, d.params.exceptionDetails.exception && d.params.exceptionDetails.exception.description);
+      errors++;
+      const ex = d.params.exceptionDetails;
+      console.log('[js-err]', ex.text, (ex.exception && ex.exception.description || '').slice(0, 600));
     }
   });
-
-  await new Promise(r => ws.addEventListener('open', r));
+  await new Promise(r => (ws.readyState === 1 ? r() : ws.addEventListener('open', r)));
   await cdp('Runtime.enable');
-  await cdp('Emulation.setDeviceMetricsOverride', { width: VW, height: VH, deviceScaleFactor: 1, mobile: VW < VH });
+  await cdp('Page.enable');
 
+  let W = 0, H = 0;
+  const setSize = async (w, h) => {
+    [W, H] = [w, h];
+    await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: Number(cur.dpr), mobile: false });
+  };
+  const evalJs = async expr => {
+    const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    return r && r.result ? r.result.value : undefined;
+  };
   const shot = async name => {
     const s = await cdp('Page.captureScreenshot', { format: 'png' });
-    const p = path.join(OUT, `${name}_${VW}x${VH}.png`);
+    const p = path.join(OUT, `${name}_${W}x${H}.png`);
     fs.writeFileSync(p, Buffer.from(s.data, 'base64'));
-    console.log('Saved screenshot:', p);
+    console.log('  shot:', p.replace(/\\/g, '/'));
   };
   const mouse = (type, x, y) => cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
-  const touch = (type, touchPoints) => cdp('Input.dispatchTouchEvent', { type, touchPoints });
+  // программная отрисовка медленная: нажатие держим не меньше двух кадров, иначе игра его не увидит
+  const frames = k => evalJs(`new Promise(function (ok) { var n = ${k}; (function f() { n-- > 0 ? requestAnimationFrame(f) : ok(1); })(); })`);
+  const click = async (x, y) => {
+    await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await frames(2); await mouse('mouseReleased', x, y); await sleep(200);
+  };
+  const KEYS = { Escape: 27, Space: 32, Enter: 13, Backspace: 8 };
+  // точка игры (виртуальный холст, y вверх) -> точка страницы
+  const at = (g, x, y) => [x / g.vw * W, (g.vh - y) / g.vh * H];
+  const button = id => evalJs(`(function () { var g = window.__game; if (!g) return null;
+    var b = [].concat(g.buttons || []).filter(function (x) { return x.id === ${JSON.stringify(id)}; })[0]; return b && { x: b.x, y: b.y, vw: g.vw, vh: g.vh }; })()`);
+  const until = async (cond, sec) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < sec * 1000) {
+      if (await evalJs(`!!(${cond})`)) return true;
+      await sleep(100);
+    }
+    return false;
+  };
+  const setHidden = hidden => evalJs(`(function(){
+    Object.defineProperty(document, 'hidden', { configurable: true, get: function(){ return ${hidden}; } });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: function(){ return '${hidden ? 'hidden' : 'visible'}'; } });
+    document.dispatchEvent(new Event('visibilitychange'));
+  })()`);
 
-  if (!opt.steps) {
-    await sleep(Number(opt.secs) * 1000);
-    await shot(opt.screen || 'boot');
-  } else {
-    for (const step of opt.steps.split(';').filter(Boolean)) {
-      const [cmd, arg = ''] = step.split(':');
+  const run = async sc => {
+    cur = { ...DEF, ...Object.fromEntries(Object.entries(sc).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : String(v)])) };
+    const before = errors, t0 = Date.now();
+    // чистая память браузера: сценарии не видят сохранений друг друга
+    await cdp('Page.navigate', { url: 'about:blank' });
+    await cdp('Storage.clearDataForOrigin', { origin: `http://127.0.0.1:${PORT}`, storageTypes: 'indexeddb,local_storage' });
+    console.log(`== ${sc.name} (${cur.size}, ${cur.lang}${cur.screen ? ', ' + cur.screen : ''}${cur.f ? ', ' + cur.f : ''})`);
+    const fail = async why => { errors++; console.log('  [fail]', why); await shot('fail_' + sc.name); };
+    await setSize(...cur.size.split('x').map(Number));
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${PORT}/?n=${msgId}` });
+    for (const step of cur.steps.split(';').filter(Boolean)) {
+      const i = step.indexOf(':');
+      const cmd = i < 0 ? step : step.slice(0, i);
+      const arg = i < 0 ? '' : step.slice(i + 1);
       const n = arg.split(',').map(Number);
       if (cmd === 'wait') await sleep(n[0] * 1000);
-      else if (cmd === 'shot') await shot(arg || 'step');
-      else if (cmd === 'move') {
-        await mouse('mouseMoved', n[0], n[1]);
-        await sleep(100);
-      }
-      else if (cmd === 'click') {
-        await mouse('mouseMoved', n[0], n[1]);
-        await mouse('mousePressed', n[0], n[1]);
-        await sleep(80);
-        await mouse('mouseReleased', n[0], n[1]);
-        await sleep(150);
-      } else if (cmd === 'touchtap') {
-        await cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
-        await touch('touchStart', [{ x: n[0], y: n[1], id: 0 }]);
-        await sleep(80);
-        await touch('touchEnd', []);
-        await sleep(150);
-      } else if (cmd === 'touchdrag') {
-        await cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
-        await touch('touchStart', [{ x: n[0], y: n[1], id: 0 }]);
-        for (let k = 1; k <= 6; k++) {
-          await sleep(25);
-          await touch('touchMove', [{ x: n[0] + (n[2] - n[0]) * k / 6, y: n[1] + (n[3] - n[1]) * k / 6, id: 0 }]);
+      else if (cmd === 'ready') {
+        let up = false;
+        for (let k = 0; k < 40 && !up && errors === before; k++) up = await until("window.__game && !document.getElementById('loader')", 1);
+        if (!up) { await fail('игра не загрузилась'); break; }
+      } else if (cmd === 'until') {
+        const cut = arg.lastIndexOf(',');
+        if (!await until(arg.slice(0, cut), Number(arg.slice(cut + 1)))) { await fail('не дождались: ' + arg); break; }
+      } else if (cmd === 'expect') {
+        const v = await evalJs(arg);
+        if (!v) await fail('expect ' + arg + ' => ' + JSON.stringify(v));
+      } else if (cmd === 'js') console.log('  js', arg.slice(0, 80), '=>', JSON.stringify(await evalJs(arg)));
+      else if (cmd === 'tap') {
+        let b = null; // кнопка может появиться не сразу: анимация, смена экрана
+        for (let k = 0; k < 60 && !b; k++) { if (k) await sleep(100); b = await button(arg); }
+        if (!b) { await fail('нет кнопки ' + arg + ', есть: ' + await evalJs('((window.__game || {}).buttons || []).map(function (b) { return b.id; }).join(" | ")')); break; }
+        // ниже или выше видимой части списка: прокрутить к кнопке
+        for (let k = 0; k < 25 && b && (b.y < 130 || b.y > b.vh - 110); k++) {
+          const dy = Math.max(-420, Math.min(420, b.y - b.vh / 2)) / b.vh * H; // вверх по экрану, если кнопка ниже
+          const x = W * 0.5, y0 = H * 0.5;
+          await mouse('mouseMoved', x, y0); await mouse('mousePressed', x, y0);
+          for (let j = 1; j <= 6; j++) { await sleep(20); await mouse('mouseMoved', x, y0 + dy * j / 6); }
+          for (let j = 0; j < 4; j++) { await sleep(60); await mouse('mouseMoved', x, y0 + dy); } // без инерции
+          await mouse('mouseReleased', x, y0 + dy);
+          const was = b.y;
+          for (let j = 0, y = NaN; j < 12 && b && y !== b.y; j++) { y = b.y; await sleep(350); b = await button(arg); }
+          if (b && Math.abs(b.y - was) < 2) break;
         }
-        await touch('touchEnd', []);
-        await sleep(150);
-      } else if (cmd === 'drag') {
-        await mouse('mouseMoved', n[0], n[1]);
-        await mouse('mousePressed', n[0], n[1]);
-        for (let k = 1; k <= 6; k++) {
-          await sleep(25);
-          await mouse('mouseMoved', n[0] + (n[2] - n[0]) * k / 6, n[1] + (n[3] - n[1]) * k / 6);
-        }
-        await mouse('mouseReleased', n[2], n[3]);
-        await sleep(150);
+        if (!b) { await fail('кнопка пропала при прокрутке: ' + arg); break; }
+        await click(...at(b, b.x, b.y));
+      } else if (cmd === 'shot') await shot(arg || sc.name);
+      else if (cmd === 'click') await click(n[0], n[1]);
+      else if (cmd === 'hold') { // hold:<x>,<y>,<мс>
+        await mouse('mouseMoved', n[0], n[1]); await mouse('mousePressed', n[0], n[1]); await sleep(n[2] || 400); await mouse('mouseReleased', n[0], n[1]); await sleep(200);
       }
+      else if (cmd === 'drag') {
+        await mouse('mouseMoved', n[0], n[1]); await mouse('mousePressed', n[0], n[1]);
+        for (let k = 1; k <= 8; k++) { await sleep(25); await mouse('mouseMoved', n[0] + (n[2] - n[0]) * k / 8, n[1] + (n[3] - n[1]) * k / 8); }
+        await sleep(100); await mouse('mouseReleased', n[2], n[3]); await sleep(200);
+      } else if (cmd === 'key') {
+        const p = { key: arg, code: arg, windowsVirtualKeyCode: KEYS[arg] || arg.toUpperCase().charCodeAt(0) };
+        await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...p }); await sleep(60);
+        await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); await sleep(150);
+      } else if (cmd === 'size') { await setSize(n[0], n[1]); await sleep(500); }
+      else if (cmd === 'hide') await setHidden(true);
+      else if (cmd === 'show') await setHidden(false);
+      else if (cmd === 'reload') { // облако остаётся, как у настоящего игрока; профиль больше не новый
+        const cloud = await evalJs('JSON.stringify((window.__cloud || {}).progress || null)');
+        cur.save = cloud === 'null' ? '' : cloud; cur.fresh = '0'; cur.screen = '';
+        await cdp('Page.navigate', { url: `http://127.0.0.1:${PORT}/?n=${msgId}` });
+        await sleep(300);
+      } else if (cmd === 'play') { // бой до конца с ключом pvp.autoplay=1
+        if (!await until("window.__game && window.__game.popup !== ''", n[0] || 60)) { await fail('бой не закончился: ' + JSON.stringify(await evalJs('window.__game.battle'))); break; }
+      } else if (cmd === 'monkey') { // monkey:<с>,<зерно> - случайные нажатия по видимым кнопкам, бой ведёт pvp.autoplay=1
+        let seed = n[1] || 1, taps = 0;
+        const rnd = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+        const seen = {}, end = Date.now() + n[0] * 1000, was = errors;
+        while (Date.now() < end && errors === was) {
+          const g = await evalJs('window.__game');
+          const list = (g && Array.isArray(g.buttons) ? g.buttons : []).filter(b => b.y > 20 && b.y < g.vh - 20 && b.x > 0 && b.x < g.vw && b.id !== 'surrender');
+          // на экране боя вне окон кнопки жмём редко, чтобы бой дошёл до конца
+          if (!list.length || (g.screen === 'battle' && !g.popup && rnd() < 0.9)) { await sleep(200); continue; }
+          // новые кнопки важнее уже нажатых
+          list.sort((x, y) => (seen[g.popup + x.id] || 0) - (seen[g.popup + y.id] || 0) || rnd() - 0.5);
+          const b = list[Math.floor(rnd() * rnd() * list.length)];
+          seen[g.popup + b.id] = (seen[g.popup + b.id] || 0) + 1;
+          taps++;
+          await click(...at(g, b.x, b.y));
+          if (errors !== was) await fail(`обезьянка: ${g.screen}/${g.tab}/${g.popup || '-'} кнопка «${b.id}» (${Math.round(b.x)},${Math.round(b.y)})`);
+        }
+        const g = await evalJs('window.__game');
+        console.log(`  monkey: ${taps} нажатий, ${Object.keys(seen).length} разных кнопок, боёв ${g && g.battles}`);
+        if (errors !== was) break;
+      } else if (cmd === 'fps') {
+        const ms = n[0] || 2000;
+        const v = await evalJs(`new Promise(function (ok) { var n = 0, t = performance.now(); (function f() { n++; performance.now() - t < ${ms} ? requestAnimationFrame(f) : ok(n / ((performance.now() - t) / 1000)); })(); })`);
+        console.log('  fps:', v && v.toFixed(1));
+      } else if (cmd === 'prof') { // куда уходит время процессора
+        await cdp('Profiler.enable'); await cdp('Profiler.start'); await sleep(n[0] || 2000);
+        const { profile } = await cdp('Profiler.stop');
+        const self = {}, names = Object.fromEntries(profile.nodes.map(x => [x.id, x.callFrame.functionName || '(anon)']));
+        profile.samples.forEach((id, k) => { self[names[id]] = (self[names[id]] || 0) + profile.timeDeltas[k] / 1000; });
+        console.log('  prof, мс:', Object.entries(self).sort((a, b) => b[1] - a[1]).slice(0, 16).map(x => x[0] + ' ' + x[1].toFixed(0)).join(' | '));
+      } else { await fail('неизвестный шаг ' + step); break; }
     }
+    console.log(`  ${errors === before ? 'ok' : 'ОШИБКИ: ' + (errors - before)}, ${((Date.now() - t0) / 1000).toFixed(1)} с`);
+    return errors === before;
+  };
+  const bad = [];
+  for (const sc of list) {
+    try { if (!await run(sc)) bad.push(sc.name); } catch (e) { errors++; bad.push(sc.name); console.log('  [fail] сбой проверялки:', e.stack); }
   }
-  console.log(`Lua/JS errors: ${luaErrors}`);
+  console.log(`сценариев: ${list.length}, ошибок: ${errors}${bad.length ? ', не прошли: ' + bad.join(', ') : ''}`);
   ws.close();
-  proc.kill();
+  kill();
   srv.close();
+  await sleep(400);
   try { fs.rmSync(userData, { recursive: true, force: true }); } catch {}
+  process.exit(errors ? 1 : 0);
 });

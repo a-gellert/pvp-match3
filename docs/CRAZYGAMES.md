@@ -1,5 +1,8 @@
 # CrazyGames Submission Kit — Gem Vanguard: Puzzle RPG
 
+> **Устарело.** Тексты написаны для версии 1.x, где кристаллы меняли местами. Перед публикацией на CrazyGames их нужно
+> переписать по `store/texts/en.md`.
+
 This document contains ready-to-copy metadata, descriptions, controls, and tips for publishing **Gem Vanguard** on the **CrazyGames** developer portal.
 
 ---

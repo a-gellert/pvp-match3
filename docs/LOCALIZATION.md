@@ -1,8 +1,7 @@
 # Localization
 
-Gem Vanguard ships the 10 Poki locales that the bundled `Nunito-Black.ttf` can render
-(Latin, Latin Extended, Cyrillic). The list and its order (Poki priority: EFIGS + Turkish,
-then pt-BR and Russian, then the remaining Latin-script markets) live in
+Gem Vanguard ships 10 locales that the bundled `Nunito-Black.ttf` can render
+(Latin, Latin Extended, Cyrillic). The list and its order live in
 `main/modules/i18n.lua` (`M.LANGS`) and drive the language picker in Settings.
 
 | Code | Language | Notes |
@@ -38,18 +37,15 @@ main/modules/locales/<code>.lua
 ## Language detection
 
 1. `progress.data.lang` — a manual choice from **Settings → Language** (persisted save).
-2. `PokiSDK.getLanguage()` on the first run (Poki returns a lowercase base code, so
-   `pt-BR` arrives as `pt`). The Defold Poki extension does not wrap this call, so
-   `main/modules/poki.lua` evaluates it with `html5.run` and falls back to `nil`.
+2. The language of the portal on the first run: `platform.language()` in `main/modules/platform.lua`
+   (Playgama Bridge, on Yandex Games it is the language of the site).
 3. `sys.get_sys_info().language` (native builds, editor).
 4. `en`.
 
 `i18n.normalize()` maps full tags and unsupported languages (`zh`, `ja`, `ko`, `vi`,
 `th`, `hi`, `ar`, `uk`, ...) to a supported base code or to English.
 
-For QA, `--cfg=pvp.lang=de` (or `web_smoke.js --lang=de`) forces a locale and
-`--pokilang=de` changes what the mocked `PokiSDK.getLanguage()` returns
-(pass `--lang=` to exercise first-run detection).
+For QA, `node tools/web_smoke.js ... --lang=de` changes what the fake portal returns.
 
 ## Fonts
 
@@ -63,7 +59,7 @@ node tools/check_fonts.js  # gate: TTF coverage, atlas contents, cache estimate,
 * `gen_font.js` emits printable ASCII plus each used non-ASCII glyph and its upper/lower
   case forms, but only if the glyph exists in `Nunito-Black.ttf`.
 * `check_fonts.js` reports missing glyphs per locale and warns about case forms the TTF
-  lacks. Current atlas: 226 glyphs, estimated 1024x1024 SDF cache (Defold caps dynamic
+  lacks. Current atlas: 255 glyphs, estimated 1024x1024 SDF cache (Defold caps dynamic
   fonts at 2048x4096, 1 channel with `shadow_blur: 0`).
 * CJK, Vietnamese, Arabic, Thai and Devanagari are **not** supported by this TTF. Adding
   them requires shipping a second font (per-script) and loading it with Live Update;

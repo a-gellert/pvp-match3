@@ -7,28 +7,36 @@ local rng = require "main.modules.rng"
 
 local M = {}
 
-local function build_fighter_squads(slot_defs, syn)
+-- mods: commander talents (player only), see main/modules/talents.lua.
+-- def.k scales an enemy squad to the exact strength of its stage (campaign.squad_for).
+local function build_fighter_squads(slot_defs, syn, mods)
 	local out = {}
-	local atk_m = syn and syn.atk_mult or 1
-	local sk_m = syn and syn.skill_mult or 1
+	mods = mods or {}
+	local atk_m = (syn and syn.atk_mult or 1) * (1 + (mods.atk or 0))
+	local sk_m = (syn and syn.skill_mult or 1) * (1 + (mods.atk or 0)) * (1 + (mods.skill or 0))
 	for _, col in ipairs(config.ATTACK_COLORS) do
 		local def = slot_defs[col]
 		local info = squads.get(def.id)
 		local lvl = def.level or def.lvl or 1
+		local k = def.k or 1
 		out[col] = {
 			id = def.id,
 			color = col,
 			class = info and info.class or "warrior",
 			level = lvl,
-			power = math.max(1, math.floor(squads.power(def.id, lvl) * atk_m + 0.5)),
-			skill_power = math.max(1, math.floor(squads.skill_power(def.id, lvl) * sk_m + 0.5)),
+			power = math.max(1, math.floor(squads.power(def.id, lvl) * atk_m * k + 0.5)),
+			skill_power = math.max(1, math.floor(squads.skill_power(def.id, lvl) * sk_m * k + 0.5)),
 			trait = info and info.trait or "none",
 			sprite = info and info.sprite or "squad_red_militia",
 			style = info and info.style or "melee",
 			fx = info and info.fx or "fx_slash",
 			units = info and info.units or 1,
 			runes = info and info.runes or { col, col },
-			skill_charge = 0,
+			flat = squads.flat_scale(lvl) * k,
+			crit = (info and info.trait == "crit" and 0.25 or 0) + (mods.crit or 0),
+			pierce = math.min(0.9, (info and info.trait == "pierce" and 0.5 or 0) + (mods.pierce or 0)),
+			skill_pierce = mods.pierce or 0,
+			skill_charge = mods.charge or 0,
 			skill_max = squads.skill_cost(def.id),
 			skill = info and info.skill,
 		}
@@ -48,7 +56,7 @@ function M.new(opts)
 		end
 	end
 	local p_syn = squads.synergy(opts.player_squads)
-	local e_syn = squads.synergy(e_squads)
+	local mods = opts.mods or {}
 	local p_hp = opts.player_hp or math.floor(config.BASE_HP * (p_syn.hp_mult or 1) + 0.5)
 	local waves = opts.waves
 	local first = waves and waves[1] or nil
@@ -60,9 +68,12 @@ function M.new(opts)
 		board = b,
 		board_cfg = opts.board_cfg,
 		boss_mod = opts.boss_mod,
+		boss_mod_n = 1 + (opts.boss_mod_level or 1), -- blocks hit by the boss each turn
 		arena = opts.arena or "arena_bg",
 		mode = opts.mode or "campaign",
 		stage_id = opts.stage_id or 1,
+		heroic = opts.heroic,
+		floor = opts.floor,
 		waves = waves,
 		wave_index = first and 1 or nil,
 		survival_step = opts.survival_step,
@@ -90,7 +101,7 @@ function M.new(opts)
 			extra_move = opts.boosters and opts.boosters.extra_move or 0,
 		},
 		ult = {
-			charge = math.max(0, math.min(config.ULT.max, (opts.ult_charge or 0) + (relics.fury_start and 50 or 0))),
+			charge = math.max(0, math.min(config.ULT.max, (opts.ult_charge or 0) + (mods.ult or 0) + (relics.fury_start and 50 or 0))),
 			max = config.ULT.max,
 		},
 		relics = relics,
@@ -102,10 +113,10 @@ function M.new(opts)
 			max_shield = math.floor(p_hp * config.SHIELD_CAP_RATIO * (relics.iron_skin and 1.25 or 1) * (p_syn.shield_mult or 1)),
 			moves_left = opts.player_moves or config.START_MOVES,
 			max_moves = opts.player_moves or config.START_MOVES,
-			heal_power = opts.heal_power or math.floor(p_hp * config.HEAL_RATIO + 0.5),
-			shield_power = math.floor((opts.shield_power or math.floor(p_hp * config.SHIELD_RATIO + 0.5)) * (p_syn.shield_mult or 1) + 0.5),
+			heal_power = opts.heal_power or config.support_power(p_hp, opts.player_moves, config.HEAL_RATIO),
+			shield_power = math.floor((opts.shield_power or config.support_power(p_hp, opts.player_moves, config.SHIELD_RATIO)) * (p_syn.shield_mult or 1) + 0.5),
 			synergy = p_syn,
-			squads = build_fighter_squads(opts.player_squads, p_syn),
+			squads = build_fighter_squads(opts.player_squads, p_syn, mods),
 			statuses = { burn = nil, poison = nil, freeze = 0 },
 		},
 		enemy = {
@@ -121,15 +132,19 @@ function M.new(opts)
 			difficulty = opts.enemy_diff or 1,
 			boss = opts.enemy_boss == true,
 			elite = opts.enemy_elite == true,
-			heal_power = math.max(6, math.floor(e_hp * config.HEAL_RATIO + 0.5)),
-			shield_power = math.max(6, math.floor(e_hp * config.SHIELD_RATIO + 0.5)),
-			synergy = e_syn,
+			heal_power = config.support_power(e_hp, e_moves, config.HEAL_RATIO),
+			shield_power = config.support_power(e_hp, e_moves, config.SHIELD_RATIO),
+			synergy = nil, -- enemy strength is set by the stage curve, class bonuses belong to the player
 			squads = build_fighter_squads(e_squads, nil),
 			statuses = { burn = nil, poison = nil, freeze = 0 },
 		},
 	}
-	-- Boss/elite bombs hit hard (25% / 15% of the commander's max HP); regular curses 7%.
-	s.curse_ratio = s.enemy.boss and 0.25 or (s.enemy.elite and 0.15 or 0.07)
+	if opts.player_hp_now then s.player.hp = math.max(1, math.min(p_hp, opts.player_hp_now)) end
+	if (mods.guard or 0) > 0 then
+		s.player.shield = math.min(s.player.max_shield, math.floor(s.player.max_hp * mods.guard + 0.5))
+	end
+	-- Boss/elite bombs hit hard (18% / 10% of the commander's max HP); regular curses 7%.
+	s.curse_ratio = s.enemy.boss and 0.18 or (s.enemy.elite and 0.10 or 0.07)
 	return s
 end
 
@@ -199,6 +214,8 @@ local function next_wave(s)
 	s.enemy.hp = w.hp
 	s.enemy.max_hp = w.hp
 	s.enemy.max_shield = math.floor(w.hp * config.SHIELD_CAP_RATIO)
+	s.enemy.heal_power = config.support_power(w.hp, w.moves, config.HEAL_RATIO)
+	s.enemy.shield_power = config.support_power(w.hp, w.moves, config.SHIELD_RATIO)
 	s.enemy.shield = 0
 	s.enemy.moves_left = w.moves
 	s.enemy.max_moves = w.moves
@@ -239,8 +256,9 @@ local function trigger_skill(s, actor, target, who, col, sq)
 	if actor.statuses.weak and actor.statuses.weak.turns > 0 then
 		dmg = math.max(1, math.floor(dmg * (actor.statuses.weak.ratio or 0.75) + 0.5))
 	end
-	local pierce = sk.pierce or 0
+	local pierce = math.min(1, (sk.pierce or 0) + (sq.skill_pierce or 0))
 	local eff = sk.effect
+	local function flat(v) return math.max(1, math.floor(v * (sq.flat or 1) + 0.5)) end
 
 	if eff == "fury_heal" and actor.hp < actor.max_hp * 0.6 then
 		dmg = math.floor(dmg * 1.45 + 0.5)
@@ -275,19 +293,19 @@ local function trigger_skill(s, actor, target, who, col, sq)
 	})
 
 	if eff == "shield" or eff == "pierce_shield" then
-		local g = math.min(actor.max_shield - actor.shield, sk.val or 6)
+		local g = math.min(actor.max_shield - actor.shield, flat(sk.val or 6))
 		if g > 0 then
 			actor.shield = actor.shield + g
 			push(s, { kind = "shield", who = who, amount = g, gained = g })
 		end
 	elseif eff == "shield_slam" then
-		local g = math.min(actor.max_shield - actor.shield, 5)
+		local g = math.min(actor.max_shield - actor.shield, flat(5))
 		if g > 0 then
 			actor.shield = actor.shield + g
 			push(s, { kind = "shield", who = who, amount = g, gained = g })
 		end
 	elseif eff == "heal" then
-		local g = math.min(actor.max_hp - actor.hp, sk.val or 8)
+		local g = math.min(actor.max_hp - actor.hp, flat(sk.val or 8))
 		if g > 0 then
 			actor.hp = actor.hp + g
 			push(s, { kind = "heal", who = who, amount = g, gained = g })
@@ -300,10 +318,10 @@ local function trigger_skill(s, actor, target, who, col, sq)
 			push(s, { kind = "heal", who = who, amount = g, gained = g })
 		end
 	elseif eff == "burn" then
-		target.statuses.burn = { dmg = sk.val or 6, turns = sk.dur or 2 }
+		target.statuses.burn = { dmg = flat(sk.val or 6), turns = sk.dur or 2 }
 		push(s, { kind = "status", who = who == "player" and "enemy" or "player", stype = "burn", val = target.statuses.burn.dmg })
 	elseif eff == "poison" then
-		target.statuses.poison = { dmg = sk.val or 7, turns = sk.dur or 3 }
+		target.statuses.poison = { dmg = flat(sk.val or 7), turns = sk.dur or 3 }
 		push(s, { kind = "status", who = who == "player" and "enemy" or "player", stype = "poison", val = target.statuses.poison.dmg })
 	elseif eff == "cleanse_burn" then
 		local cleared = actor.statuses.burn ~= nil or actor.statuses.poison ~= nil or actor.statuses.weak ~= nil or (actor.statuses.freeze or 0) > 0
@@ -314,10 +332,10 @@ local function trigger_skill(s, actor, target, who, col, sq)
 		if cleared then
 			push(s, { kind = "status", who = who, stype = "cleanse", val = 1 })
 		end
-		target.statuses.burn = { dmg = sk.val or 7, turns = sk.dur or 2 }
+		target.statuses.burn = { dmg = flat(sk.val or 7), turns = sk.dur or 2 }
 		push(s, { kind = "status", who = who == "player" and "enemy" or "player", stype = "burn", val = target.statuses.burn.dmg })
 	elseif eff == "rally_charge" then
-		local g = math.min(actor.max_hp - actor.hp, sk.val or 9)
+		local g = math.min(actor.max_hp - actor.hp, flat(sk.val or 9))
 		if g > 0 then
 			actor.hp = actor.hp + g
 			push(s, { kind = "heal", who = who, amount = g, gained = g })
@@ -332,7 +350,7 @@ local function trigger_skill(s, actor, target, who, col, sq)
 			end
 		end
 	elseif eff == "hex" then
-		target.statuses.poison = { dmg = sk.val or 6, turns = sk.dur or 3 }
+		target.statuses.poison = { dmg = flat(sk.val or 6), turns = sk.dur or 3 }
 		target.statuses.weak = { ratio = 0.75, turns = 2 }
 		local tw = who == "player" and "enemy" or "player"
 		push(s, { kind = "status", who = tw, stype = "poison", val = target.statuses.poison.dmg })
@@ -381,15 +399,14 @@ local function apply_cascade_effects(s, actor, target, who, steps)
 				if actor.statuses.weak and actor.statuses.weak.turns > 0 then
 					dmg = math.max(1, math.floor(dmg * (actor.statuses.weak.ratio or 0.75) + 0.5))
 				end
-				local pierce = 0
+				local pierce = sq.pierce or 0
 				local crit = false
-				if sq.trait == "crit" and s.rng:float() < 0.25 then
+				if (sq.crit or 0) > 0 and s.rng:float() < sq.crit then
 					dmg = math.floor(dmg * 1.5 + 0.5)
 					crit = true
-				elseif sq.trait == "fury" and actor.hp < actor.max_hp * 0.5 then
+				end
+				if sq.trait == "fury" and actor.hp < actor.max_hp * 0.5 then
 					dmg = math.floor(dmg * 1.35 + 0.5)
-				elseif sq.trait == "pierce" then
-					pierce = 0.5
 				elseif sq.trait == "crush" and target.shield > 0 then
 					dmg = math.floor(dmg * 1.25 + 0.5)
 				end
@@ -413,7 +430,7 @@ local function apply_cascade_effects(s, actor, target, who, steps)
 					gems = cnt,
 				})
 				if sq.trait == "bastion" then
-					local gain = math.min(actor.max_shield - actor.shield, 4)
+					local gain = math.min(actor.max_shield - actor.shield, math.max(1, math.floor(4 * (sq.flat or 1) + 0.5)))
 					if gain > 0 then
 						actor.shield = actor.shield + gain
 						push(s, { kind = "shield", who = who, amount = gain })
@@ -456,12 +473,14 @@ local function apply_cascade_effects(s, actor, target, who, steps)
 		if who == "player" and s.ult then
 			local total = 0
 			for _, col in ipairs(config.COLORS) do total = total + (step.counts[col] or 0) end
+			-- per match, so more moves must not mean an ultimate (and a stunned enemy) every turn
+			local rate = config.START_MOVES / math.max(config.START_MOVES, actor.max_moves)
 			if total >= 6 then
-				s.ult.charge = math.min(s.ult.max, s.ult.charge + config.ULT.cluster_charge + math.max(0, total - 6) * 2)
+				s.ult.charge = math.min(s.ult.max, s.ult.charge + (config.ULT.cluster_charge + math.max(0, total - 6) * 2) * rate)
 			end
 			for _, sp in ipairs(step.specials or {}) do
 				if sp.special == "prism" then
-					s.ult.charge = math.min(s.ult.max, s.ult.charge + config.ULT.prism_charge)
+					s.ult.charge = math.min(s.ult.max, s.ult.charge + config.ULT.prism_charge * rate)
 				end
 			end
 		end
@@ -649,33 +668,33 @@ function M.step_enemy(s)
 			local mod = s.boss_mod
 			if mod == "stone_wall" then
 				if s.turn_num % 2 == 1 then
-					local stc = board.stone_random(s.board, s.rng, 1)
+					local stc = board.stone_random(s.board, s.rng, s.boss_mod_n - 1)
 					if #stc > 0 then push(s, { kind = "board_stone", cells = stc, boss = true }) end
 				end
 			elseif mod == "frost_aura" then
-				local fr = board.freeze_random(s.board, s.rng, 2)
+				local fr = board.freeze_random(s.board, s.rng, s.boss_mod_n)
 				if #fr > 0 then push(s, { kind = "board_freeze", cells = fr, boss = true }) end
 			elseif mod == "ash_bombs" then
 				local planted = {}
-				for _ = 1, 2 do
+				for _ = 1, s.boss_mod_n do
 					local cu = board.spawn_curse(s.board, s.rng)
 					if cu then planted[#planted + 1] = cu end
 				end
 				if #planted > 0 then push(s, { kind = "board_curse", cells = planted, boss = true }) end
 			elseif mod == "void_chains" then
-				local ch = board.chain_random(s.board, s.rng, 2)
+				local ch = board.chain_random(s.board, s.rng, s.boss_mod_n)
 				if #ch > 0 then push(s, { kind = "board_chain", cells = ch, boss = true }) end
 			elseif mod == "overlord_chaos" then
 				local phase = s.turn_num % 3
 				if phase == 1 then
-					local fr = board.freeze_random(s.board, s.rng, 2)
+					local fr = board.freeze_random(s.board, s.rng, s.boss_mod_n)
 					if #fr > 0 then push(s, { kind = "board_freeze", cells = fr, boss = true }) end
 				elseif phase == 2 then
-					local ch = board.chain_random(s.board, s.rng, 2)
+					local ch = board.chain_random(s.board, s.rng, s.boss_mod_n)
 					if #ch > 0 then push(s, { kind = "board_chain", cells = ch, boss = true }) end
 				else
 					local planted = {}
-					for _ = 1, 2 do
+					for _ = 1, s.boss_mod_n do
 						local cu = board.spawn_curse(s.board, s.rng)
 						if cu then planted[#planted + 1] = cu end
 					end
@@ -840,6 +859,9 @@ function M.preview(s, r, c)
 
 	local fm = fury_mult(s)
 	local dmg, heal, shield, cleared = 0, 0, 0, 0
+	-- Replays the hits against a copy of the enemy pool, so shield and pierce count like in the fight.
+	local foe = { hp = s.enemy.hp, shield = math.max(0, s.enemy.shield) }
+	local function hit(d, pierce) apply_damage(foe, d, pierce) end
 	for _, step in ipairs(steps) do
 		local c_mult = (1 + 0.25 * (step.cascade - 1)) * fm
 		for _, col in ipairs(config.ATTACK_COLORS) do
@@ -855,7 +877,11 @@ function M.preview(s, r, c)
 				elseif sq.trait == "crush" and s.enemy.shield > 0 then
 					d = math.floor(d * 1.25 + 0.5)
 				end
+				if s.relics and s.relics.bloodlust then
+					d = math.max(1, math.floor(d * 1.12 + 0.5))
+				end
 				dmg = dmg + d
+				hit(d, sq.pierce or 0)
 			end
 		end
 		local g = step.counts.green or 0
@@ -867,19 +893,21 @@ function M.preview(s, r, c)
 			shield = shield + math.max(1, math.floor(s.player.shield_power * (b / 3) * (1 + 0.2 * (step.cascade - 1)) + 0.5))
 		end
 		if (step.curses_cleared or 0) > 0 then
-			dmg = dmg + math.max(6, math.floor(s.enemy.max_hp * 0.06 + 0.5)) * step.curses_cleared
+			local cd = math.max(6, math.floor(s.enemy.max_hp * 0.06 + 0.5)) * step.curses_cleared
+			dmg = dmg + cd
+			hit(cd, 0.5)
 		end
 		cleared = cleared + #(step.cleared or {})
 	end
 
-	local hp_dmg = math.max(0, math.min(s.enemy.hp, dmg - math.max(0, s.enemy.shield)))
+	local hp_dmg = s.enemy.hp - foe.hp
 	return {
 		dmg = dmg,
 		hp_dmg = hp_dmg,
 		heal = heal,
 		shield = shield,
 		cleared = cleared,
-		lethal = dmg >= s.enemy.hp + math.max(0, s.enemy.shield),
+		lethal = foe.hp <= 0,
 	}
 end
 

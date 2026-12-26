@@ -304,7 +304,7 @@ M.LIST = {
 		class = "warrior",
 		rarity = "epic",
 		units = 2,
-		base_atk = 22,
+		base_atk = 10,
 		sprite = "squad_red_templar",
 		style = "melee",
 		fx = "fx_slash",
@@ -319,7 +319,7 @@ M.LIST = {
 		class = "warrior",
 		rarity = "epic",
 		units = 2,
-		base_atk = 23,
+		base_atk = 15,
 		sprite = "squad_yellow_valkyrie",
 		style = "melee",
 		fx = "proj_lightning",
@@ -348,6 +348,34 @@ M.LIST = {
 M.BY_ID = {}
 for _, s in ipairs(M.LIST) do M.BY_ID[s.id] = s end
 
+-- Campaign region that adds the squad to chests and daily offers. Not listed = region 1.
+-- Packs and the season pass may give a squad earlier.
+M.REGION = {
+	yellow_crossbow = 2, purple_banshee = 2, red_berserk = 2,
+	red_pyromancer = 3, purple_witch = 3, yellow_paladin = 3,
+	purple_golem = 4, red_drake = 4,
+	red_templar = 5,
+	yellow_thunder = 6,
+	yellow_valkyrie = 7,
+	purple_reaper = 8,
+}
+function M.region(id) return M.REGION[id] or 1 end
+-- Region reached with this first uncleared stage (6 stages per region, 10 regions).
+function M.region_at(stage) return math.max(1, math.min(10, math.ceil((stage or 1) / 6))) end
+
+local BELOW = { legendary = "epic", epic = "rare", rare = "common" }
+-- Squads of a rarity open in this region. When there are none yet, the rarity below takes the place.
+function M.pool(rarity, region)
+	while true do
+		local out = {}
+		for _, s in ipairs(M.LIST) do
+			if s.rarity == rarity and M.region(s.id) <= region then out[#out + 1] = s.id end
+		end
+		if #out > 0 or not BELOW[rarity] then return out, rarity end
+		rarity = BELOW[rarity]
+	end
+end
+
 function M.get(id)
 	return M.BY_ID[id]
 end
@@ -373,6 +401,30 @@ function M.skill_power(id, level)
 	local base = M.power(id, level)
 	local lvl_bonus = 1 + 0.05 * math.max(0, (level or 1) - 1)
 	return math.floor(base * s.skill.mult * lvl_bonus + 0.5)
+end
+
+-- Flat numbers of a skill or trait (burn, heal, shield) grow with the level, otherwise they stop
+-- mattering once the commander has thousands of HP.
+function M.flat_scale(level)
+	return 1 + 0.35 * (math.max(1, level or 1) - 1)
+end
+
+-- Locale lines carry the level 1 number ("+6 shield", "burn 6x2"): show the value of this level.
+local function scaled(str, base, level)
+	if not (str and base) then return str end
+	return (string.gsub(str, "%f[%d]" .. base .. "%f[%D]", tostring(math.floor(base * M.flat_scale(level) + 0.5)), 1))
+end
+local FLAT = { shield = true, pierce_shield = true, burn = true, heal = true, poison = true, cleanse_burn = true, rally_charge = true, hex = true }
+
+function M.skill_text(id, level, str)
+	local s = M.BY_ID[id]
+	return scaled(str, s and s.skill and FLAT[s.skill.effect] and s.skill.val or nil, level)
+end
+
+function M.trait_text(id, level, str)
+	local s = M.BY_ID[id]
+	if s and s.trait == "bastion" then return scaled(str, 4, level) end
+	return str
 end
 
 function M.upgrade_req(id, level)

@@ -164,7 +164,7 @@ function M.set(sound_enabled, music_enabled)
 	M.start_music()
 end
 
--- Poki: all audio must be silent while an ad is playing.
+-- All audio must be silent while an ad is playing or the page is hidden.
 function M.ad_mute(muted)
 	ad_muted = muted
 	pcall(sound.set_group_gain, SFX, (sound_on and not muted) and 1 or 0)

@@ -13,6 +13,10 @@ local progress = require "main.modules.progress"
 local quests = require "main.modules.quests"
 local i18n = require "main.modules.i18n"
 local audio = require "main.modules.audio"
+local season = require "main.modules.season"
+local iap = require "main.modules.iap"
+local products = require "main.modules.products"
+local leaderboard = require "main.modules.leaderboard"
 
 local M = {}
 local V3 = vmath.vector3
@@ -32,17 +36,11 @@ local st = {}
 -- State signature: when it changes (a timer finished, etc.) the hub is rebuilt.
 local function signature()
 	local d = progress.data
-	local parts = { tostring(progress.free_chest_remaining() <= 0), tostring(quests.login_pending(d)), tostring(d.daily and d.daily.day),
-		tostring(progress.survival_active()), tostring(progress.survival_step()), tostring(d.survival and d.survival.best),
-		tostring(d.chest_toast and d.chest_toast.slot or 0) }
-	for i = 1, config.MAX_CHEST_SLOTS do
-		local ch = d.chests[i]
-		parts[#parts + 1] = ch and (ch.rarity .. tostring(ch.unlocking) .. tostring(progress.chest_remaining(i) <= 0)) or "-"
-	end
-	return table.concat(parts, ",")
+	return table.concat({ tostring(progress.free_chest_remaining() <= 0), tostring(quests.login_pending(d)), tostring(d.daily and d.daily.day),
+		tostring(progress.survival_active()), tostring(progress.survival_step()), tostring(d.survival.best), tostring(d.pass.season),
+		table.concat(d.chests, ",") }, "|")
 end
 
--- ---------------------------------------------------------------- top bar & nav
 local function top_bar(app, y, cx0, cx1)
 	local d = progress.data
 	local w = cx1 - cx0
@@ -51,7 +49,7 @@ local function top_bar(app, y, cx0, cx1)
 	local x = cx0 + 46
 	-- Commander avatar + level
 	local av = ui.box(st.root, "face_hero", x, y, 66, 66)
-	ui.button(av, function() app.open_popup("profile") end)
+	ui.button(av, function() app.open_popup("profile") end, { id = "profile" })
 	local lv = ui.box(av, "badge_dot", 24, -22, 30, 30, ui.hex("#2b6bd6"))
 	ui.text(lv, tostring(d.commander_lvl), 0, 1, 16, ui.WHITE)
 	local pills_w = w - 92 - 64
@@ -64,7 +62,7 @@ local function top_bar(app, y, cx0, cx1)
 	local lp = ui.slice(st.root, "panel_dark", px, y, pw, 50, ui.WHITE, 16)
 	ui.box(lp, "league_badge", -pw / 2 + 22, 1, 44, 44, ui.hex(lg.color))
 	st.prestige_lbl = ui.label(lp, tostring(d.prestige), 14, 2, 22, ui.PRESTIGE, pw - 58)
-	ui.button(lp, function() app.open_popup("road") end)
+	ui.button(lp, function() app.open_popup("road") end, { id = "road" })
 	if progress.road_claimable() then ui.badge(lp, pw / 2 - 6, 18, 1, 26) end
 	-- Gold & diamonds
 	local gp = ui.currency_pill(st.root, "icon_gold", d.gold, px + pw + 12, y, pw, 50)
@@ -73,7 +71,7 @@ local function top_bar(app, y, cx0, cx1)
 	st.diamond_pos = { x = px + (pw + 12) * 2 - pw / 2 + 20, y = y }
 	ui.button(dp, function() app.set_tab("shop") end)
 	ui.button(gp, function() app.set_tab("shop") end)
-	ui.btn(st.root, "btn_round", cx1 - 36, y, 58, 58, "", 20, function() app.open_popup("settings") end, { icon = "icon_gear", icon_size = 30 })
+	ui.btn(st.root, "btn_round", cx1 - 36, y, 58, 58, "", 20, function() app.open_popup("settings") end, { icon = "icon_gear", icon_size = 30, id = "settings" })
 end
 
 local function nav_bar(app, cx0, cx1, h)
@@ -105,7 +103,7 @@ local function nav_bar(app, cx0, cx1, h)
 		end
 		local lbl = ui.label(hit, i18n.t(tab.key), 0, -h / 2 + (active and 22 or 26), active and 19 or 16, active and ui.GOLD or ui.DIM, tw - 14)
 		gui.set_inherit_alpha(lbl, false)
-		ui.button(hit, function() app.set_tab(tab.id) end, { silent = true })
+		ui.button(hit, function() app.set_tab(tab.id) end, { silent = true, id = "tab_" .. tab.id })
 		local cnt = badges[tab.id] or 0
 		local tut_hand = tab.id == "cards" and not active and not progress.data.onboarding_done and (progress.data.onboarding_step == 1 or progress.data.onboarding_step == 2)
 		local tower_hand = tab.id == "tower" and not active and not tut_hand and progress.tower_hint_ready()
@@ -143,12 +141,48 @@ end
 
 local function quests_tile(app, parent, x, y, w, h)
 	local d = progress.data
-	local n = quests.claimable_count(d) + (quests.login_pending(d) and 1 or 0)
+	local n = progress.badges().quests
 	local box = ui.slice(parent, n > 0 and "card_rare" or "panel_dark", x, y, w, h, ui.WHITE, 18)
 	local ic = ui.icon(box, "icon_quest", 0, 12, math.min(h - 44, 70))
 	if n > 0 then ui.bob(ic, 5, 0.5); ui.badge(box, w / 2 - 6, h / 2 - 6, n, 30) end
 	ui.label(box, i18n.t("TAB_QUESTS"), 0, -h / 2 + 20, 16, n > 0 and ui.GOLD or ui.BONE, w - 12)
-	ui.button(box, function() app.set_tab("quests") end)
+	ui.button(box, function() app.set_tab("quests") end, { id = "quests" })
+end
+
+-- Small square tile: sprite, caption, badge.
+local function tile(parent, x, y, w, h, o)
+	local box = ui.slice(parent, o.active and (o.frame or "card_rare") or "panel_dark", x, y, w, h, ui.WHITE, 18)
+	local ic = ui.icon(box, o.icon, 0, 12, math.min(h - 44, 70))
+	if o.active then ui.bob(ic, 5, 0.5) end
+	if (o.badge or 0) > 0 then ui.badge(box, w / 2 - 6, h / 2 - 6, o.badge, 30) end
+	ui.label(box, o.label, 0, -h / 2 + 20, 16, o.active and ui.GOLD or ui.BONE, w - 12)
+	ui.button(box, o.on_tap, { id = o.id })
+	return box
+end
+
+local function pass_tile(app, parent, x, y, w, h)
+	local p = progress.pass_state()
+	local n = progress.pass_claimable()
+	tile(parent, x, y, w, h, { id = "pass", icon = "icon_star", frame = "card_legendary", active = n > 0, badge = n,
+		label = i18n.t("PASS_SHORT") .. " " .. p.tier .. "/" .. season.COUNT, on_tap = function() app.open_popup("pass") end })
+end
+
+local function leaders_tile(app, parent, x, y, w, h)
+	tile(parent, x, y, w, h, { id = "leaders", icon = "icon_trophy", label = i18n.t("LEADERS_SHORT"), on_tap = function() app.open_popup("leaders") end })
+end
+
+-- One quiet tile for the shop: diamonds of the gem card, else the starter pack while it is on sale.
+local function offer_tile(app, parent, x, y, w, h)
+	if progress.gem_card_ready() then
+		tile(parent, x, y, w, h, { id = "gem_card", icon = "icon_diamond", frame = "card_epic", active = true, badge = 1, label = "+" .. products.GEM_CARD.daily,
+			on_tap = function()
+				local rw = progress.claim_gem_card()
+				if rw then app.open_popup("reward", { reward = rw, title = i18n.t("IAP_gem_card") }) end
+			end })
+	else
+		tile(parent, x, y, w, h, { id = "starter", icon = "chest_royal", frame = "card_epic", active = true, label = i18n.t("OFFER_SHORT"),
+			on_tap = function() app.set_tab("shop") end })
+	end
 end
 
 -- Daily Trial tile: today's boss face, "fight" state with a badge or a "done" check + streak.
@@ -179,6 +213,16 @@ local function trial_tile(app, parent, x, y, w, h)
 			ui.float_text(st.fx, i18n.t("TRIAL_TOMORROW"), x, y + h / 2, 20, ui.DIM, 30)
 		end
 	end)
+end
+
+-- Side tiles of the home screen in the order of importance.
+local function side_tiles(d)
+	local left, right = { quests_tile }, {}
+	if not d.onboarding_done then return left, { free_gift_tile } end
+	left[2], right[1], right[2] = pass_tile, trial_tile, free_gift_tile
+	if leaderboard.available() then left[3] = leaders_tile end
+	if progress.gem_card_ready() or iap.available("starter") then right[3] = offer_tile end
+	return left, right
 end
 
 local function league_banner(app, parent, cx, y, w)
@@ -247,15 +291,16 @@ local function chapter_bar(app, parent, cx, y, w, h)
 
 	local tx = -w / 2 + 68
 	local tw = w - 80
+	local done = progress.campaign_done()
 	local title = i18n.t("CHAPTER_FMT", { n = biome_idx, name = i18n.t(bm.name_key) })
 	ui.label(box, title, tx, 12, 17, is_boss and ui.RED or ui.GOLD, tw, { pivot = gui.PIVOT_W })
 
-	local sub = is_boss and i18n.t("BOSS_READY") or i18n.t("TO_BOSS_FMT", { n = to_boss })
+	local sub = done and i18n.t("CAMPAIGN_DONE") or is_boss and i18n.t("BOSS_READY") or i18n.t("TO_BOSS_FMT", { n = to_boss })
 	ui.label(box, sub, tx, -12, 15, is_boss and ui.GOLD or ui.BONE, tw, { pivot = gui.PIVOT_W })
 
 	ui.button(box, function()
-		app.open_popup("stage", { id = stage_n })
-	end)
+		if done then app.set_tab("map") else app.open_popup("stage", { id = stage_n }) end
+	end, { id = "stage" })
 end
 
 local function star_chest_bar(app, parent, cx, y, w, h)
@@ -305,7 +350,10 @@ local function build_home(app, parent, R)
 	local d = progress.data
 	local land = app.orient == "landscape"
 	local stage_n = math.min(campaign.COUNT, d.max_stage_unlocked or 1)
+	local left, right = side_tiles(d)
+	local waiting = progress.chests_waiting()
 	local function battle_buttons(cx, y, w)
+		w = w - 20 -- room for the pulse and the streak flame
 		-- One primary CTA: the next campaign stage. PvP stays a compact mode switch
 		-- next to it (unlocked with the Shop at 6 wins).
 		local stg = campaign.get_stage(stage_n)
@@ -314,12 +362,14 @@ local function build_home(app, parent, R)
 		local main_w = w - (pvp and (pw + 10) or 0)
 		local main_x = cx - (pvp and (pw + 10) / 2 or 0)
 		ui.btn(parent, stg.boss and "btn_crimson" or "btn_gold", main_x, y, main_w, 108,
-			i18n.t("BATTLE"), 32, function() app.start_campaign(stage_n) end,
-			{ icon = stg.face, icon_size = 64, pulse = true })
+			i18n.t("BATTLE"), 32, function()
+				-- the campaign is beaten: the button leads to the map with the heroic mode
+				if progress.campaign_done() then app.set_tab("map") else app.start_campaign(stage_n) end
+			end, { icon = stg.face, icon_size = 64, pulse = true, id = "battle" })
 		if pvp then
 			local px = cx + w / 2 - pw / 2
 			local pbn = ui.btn(parent, "btn_purple", px, y, pw, 108, "", 16, function() app.start_pvp_search() end,
-				{ icon = "icon_pvp", icon_size = 46 })
+				{ icon = "icon_pvp", icon_size = 46, id = "arena" })
 			ui.label(pbn, i18n.t("PVP_SHORT"), 0, -34, 15, ui.WHITE, pw - 10, { plain = true })
 			if (d.streak or 0) >= 2 then
 				local fl = ui.box(pbn, "icon_fire", pw / 2 - 4, 38, 34, 34)
@@ -343,14 +393,21 @@ local function build_home(app, parent, R)
 		local sc_top = R.y1 - 118
 		local sc_bot = bar_y + 44
 		showcase(app, parent, lcx, (sc_top + sc_bot) / 2, lw, sc_top - sc_bot)
-		-- Right column: quests + trial (when unlocked), then chests 2x2
-		local tile_h = 150
-		local ty = R.y1 - tile_h / 2 - 4
-		if d.onboarding_done then
-			quests_tile(app, parent, rcx - rw / 4 - 4, ty, rw / 2 - 8, tile_h)
-			trial_tile(app, parent, rcx + rw / 4 + 4, ty, rw / 2 - 8, tile_h)
-		else
-			quests_tile(app, parent, rcx, ty, rw - 8, tile_h)
+		-- Right column: tiles in rows of 3, then chests 2x2
+		local all = {}
+		for k = 1, 3 do
+			if left[k] then all[#all + 1] = left[k] end
+			if right[k] then all[#all + 1] = right[k] end
+		end
+		local rows = #all > 3 and 2 or 1
+		local tile_h = rows == 2 and 116 or 150
+		local ty
+		for k, fn in ipairs(all) do
+			local row = math.floor((k - 1) / 3)
+			local in_row = row == 0 and math.min(3, #all) or #all - 3
+			local tw = (rw - (in_row - 1) * 10) / in_row
+			ty = R.y1 - 4 - tile_h / 2 - row * (tile_h + 10)
+			fn(app, parent, rcx - rw / 2 + tw / 2 + ((k - 1) % 3) * (tw + 10), ty, tw, tile_h)
 		end
 		widgets.section(parent, i18n.t("CHESTS"), rcx, ty - tile_h / 2 - 34, rw, "chest_wood")
 		local ch_top = ty - tile_h / 2 - 62
@@ -359,7 +416,7 @@ local function build_home(app, parent, R)
 			local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
 			local x = rcx + (col - 0.5) * (rw / 2 + 4)
 			local y = ch_top - ch_h / 2 - row * (ch_h + 10)
-			widgets.chest_slot(parent, app, i, x, y, rw / 2 - 8, ch_h)
+			widgets.chest_slot(parent, app, i, x, y, rw / 2 - 8, ch_h, i == 4 and waiting or 0)
 		end
 	else
 		local cx, w = R.cx, math.min(R.w, 720)
@@ -377,15 +434,16 @@ local function build_home(app, parent, R)
 		local sc_h = math.max(200, sc_top - sc_bot)
 		local tile_w = 112
 		showcase(app, parent, cx, sc_bot + sc_h / 2, w - (tile_w * 2 + 20), sc_h)
-		quests_tile(app, parent, cx - w / 2 + tile_w / 2, sc_bot + sc_h - 80, tile_w, 150)
-		if d.onboarding_done then
-			trial_tile(app, parent, cx + w / 2 - tile_w / 2, sc_bot + sc_h - 80, tile_w, 150)
-		else
-			free_gift_tile(app, parent, cx + w / 2 - tile_w / 2, sc_bot + sc_h - 80, tile_w, 150)
+		local tile_h = 150
+		local fit = math.floor((sc_h + 10) / (tile_h + 10))
+		for k = 1, math.min(3, fit) do
+			local ty = sc_bot + sc_h - tile_h / 2 - (k - 1) * (tile_h + 10)
+			if left[k] then left[k](app, parent, cx - w / 2 + tile_w / 2, ty, tile_w, tile_h) end
+			if right[k] then right[k](app, parent, cx + w / 2 - tile_w / 2, ty, tile_w, tile_h) end
 		end
 		local cw = (w - 30) / 4
 		for i = 1, 4 do
-			widgets.chest_slot(parent, app, i, cx - w / 2 + cw / 2 + 6 + (i - 1) * (cw + 6), chest_y, cw, chest_h)
+			widgets.chest_slot(parent, app, i, cx - w / 2 + cw / 2 + 6 + (i - 1) * (cw + 6), chest_y, cw, chest_h, i == 4 and waiting or 0)
 		end
 	end
 end
@@ -445,13 +503,6 @@ function M.update(dt)
 	if st.tick < 0.5 then return end
 	st.tick = 0
 	for _, t in ipairs(st.timers) do gui.set_text(t.node, t.fn()) end
-	local toast = progress.data.chest_toast
-	if toast and quests.now() >= (toast.until_t or 0) then
-		if st.app.popup then return end
-		progress.data.chest_toast = nil
-		st.app.rebuild()
-		return
-	end
 	local v = VIEWS[st.app.tab]
 	if v and v.tick then v.tick() end
 	local sig = signature()
@@ -459,6 +510,7 @@ function M.update(dt)
 		st.sig = sig
 		progress.tick_day()
 		st.app.rebuild()
+		st.app.hub_entered()
 	end
 end
 

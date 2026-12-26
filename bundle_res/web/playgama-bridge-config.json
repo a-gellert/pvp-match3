@@ -1,0 +1,90 @@
+{
+  "$schema": "https://bridge.playgama.com/v2/stable/schema.json",
+  "sendAnalyticsEvents": false,
+  "platforms": {
+    "yandex": {
+      "useSignedData": false,
+      "sendAnalyticsEvents": false
+    }
+  },
+  "device": {
+    "useBuiltInOrientationPopup": false,
+    "supportedOrientations": [
+      "portrait",
+      "landscape"
+    ]
+  },
+  "advertisement": {
+    "useBuiltInErrorPopup": false,
+    "interstitial": {
+      "preloadOnStart": true
+    },
+    "rewarded": {
+      "preloadOnStart": true
+    }
+  },
+  "leaderboards": [
+    {
+      "id": "prestige",
+      "isMain": true,
+      "yandex": "prestige"
+    }
+  ],
+  "payments": [
+    {
+      "id": "starter",
+      "yandex": {
+        "id": "starter"
+      }
+    },
+    {
+      "id": "no_ads",
+      "yandex": {
+        "id": "no_ads"
+      }
+    },
+    {
+      "id": "season_pass",
+      "yandex": {
+        "id": "season_pass"
+      }
+    },
+    {
+      "id": "gem_card",
+      "yandex": {
+        "id": "gem_card"
+      }
+    },
+    {
+      "id": "fund",
+      "yandex": {
+        "id": "fund"
+      }
+    },
+    {
+      "id": "gems_s",
+      "yandex": {
+        "id": "gems_s"
+      }
+    },
+    {
+      "id": "gems_m",
+      "yandex": {
+        "id": "gems_m"
+      }
+    },
+    {
+      "id": "gems_l",
+      "yandex": {
+        "id": "gems_l"
+      }
+    },
+    {
+      "id": "gems_xl",
+      "yandex": {
+        "id": "gems_xl"
+      }
+    }
+  ],
+  "disableLoadingLogo": true
+}

@@ -1,4 +1,5 @@
--- Campaign (30 stages in 5 biomes, bosses, stars) and PvP bot matchmaking (pure Lua).
+-- Campaign (60 stages in 10 regions, bosses, stars, heroic mode), arena bots, daily trial, gauntlet
+-- and the abyss ladder (pure Lua). Every enemy comes from one strength curve: see CURVE below.
 local rng = require "main.modules.rng"
 local config = require "main.modules.config"
 local squads_db = require "main.modules.squads"
@@ -12,6 +13,11 @@ M.BIOMES = {
 	{ id = "ash",    name_key = "BIOME_3", tint = "#ffb38a", path = "#e0743f", arena = "arena_bg_lava" },
 	{ id = "void",   name_key = "BIOME_4", tint = "#d2a6ff", path = "#a865f0", arena = "arena_bg_void" },
 	{ id = "throne", name_key = "BIOME_5", tint = "#ff9a9a", path = "#e0445a", arena = "arena_bg_lava" },
+	{ id = "frost",  name_key = "BIOME_6", tint = "#bfeaff", path = "#5cc8f0", arena = "arena_bg_void" },
+	{ id = "tide",   name_key = "BIOME_7", tint = "#8ff0d8", path = "#35b79b", arena = "arena_bg" },
+	{ id = "sands",  name_key = "BIOME_8", tint = "#ffe39a", path = "#d9a53a", arena = "arena_bg_lava" },
+	{ id = "prism",  name_key = "BIOME_9", tint = "#f0b8ff", path = "#d06fe0", arena = "arena_bg_void" },
+	{ id = "heart",  name_key = "BIOME_10", tint = "#c98a9a", path = "#a33350", arena = "arena_bg_lava" },
 }
 M.STAGES_PER_BIOME = 6
 
@@ -39,6 +45,11 @@ local BIOME_FACES = {
 	{ "face_orc", "face_dragon", "face_orc" },
 	{ "face_necromancer", "face_skeleton", "face_necromancer" },
 	{ "face_dragon", "face_orc", "face_dragon" },
+	{ "face_skeleton", "face_goblin", "face_necromancer" },
+	{ "face_goblin", "face_necromancer", "face_orc" },
+	{ "face_orc", "face_skeleton", "face_skeleton" },
+	{ "face_necromancer", "face_dragon", "face_necromancer" },
+	{ "face_dragon", "face_necromancer", "face_dragon" },
 }
 
 -- Hand-made onboarding stages (biome 1). HP / moves / levels come from the scaling model below
@@ -49,11 +60,11 @@ local HAND = {
 	  board_cfg = { force_cluster = { color = "red", cells = { { 3, 3 }, { 3, 4 }, { 3, 5 }, { 4, 3 }, { 4, 4 } } } } },
 	{ name_key = "ENEMY_RAIDER", face = "face_goblin", hp = 125, moves = 1,
 	  squads = { red = "red_wolves", yellow = "yellow_crossbow", purple = "purple_necro" } },
-	{ name_key = "ENEMY_SHAMAN", face = "face_goblin", moves = 2,
+	{ name_key = "ENEMY_SHAMAN", face = "face_goblin", hp = 240, moves = 2,
 	  squads = { red = "red_pyromancer", yellow = "yellow_archers", purple = "purple_cultists" } },
-	{ name_key = "ENEMY_WARCHIEF", face = "face_orc",
+	{ name_key = "ENEMY_WARCHIEF", face = "face_orc", hp = 450,
 	  squads = { red = "red_berserk", yellow = "yellow_assassins", purple = "purple_imps" } },
-	{ name_key = "ENEMY_BONE", face = "face_skeleton",
+	{ name_key = "ENEMY_BONE", face = "face_skeleton", hp = 640,
 	  squads = { red = "red_spearmen", yellow = "yellow_crossbow", purple = "purple_banshee" } },
 	{ name_key = "ENEMY_HUNTER", face = "face_orc",
 	  squads = { red = "red_wolves", yellow = "yellow_assassins", purple = "purple_cultists" } },
@@ -63,51 +74,115 @@ local ENEMY_KEYS = {
 	"ENEMY_SCOUT", "ENEMY_RAIDER", "ENEMY_SHAMAN", "ENEMY_WARCHIEF", "ENEMY_BONE", "ENEMY_HUNTER",
 	"ENEMY_WARLOCK", "ENEMY_LICH", "ENEMY_KNIGHT", "ENEMY_DARK", "ENEMY_DRAKE", "ENEMY_OVERLORD",
 }
-local BOSS_KEYS = { "ENEMY_HUNTER", "ENEMY_LICH", "ENEMY_DRAKE", "ENEMY_DARK", "ENEMY_OVERLORD" }
-M.BOSS_MODS = {
-	[6]  = "stone_wall",
-	[12] = "frost_aura",
-	[18] = "ash_bombs",
-	[24] = "void_chains",
-	[30] = "overlord_chaos",
+local BOSS_KEYS = { "ENEMY_HUNTER", "ENEMY_LICH", "ENEMY_DRAKE", "ENEMY_DARK", "ENEMY_OVERLORD",
+	"ENEMY_FROST", "ENEMY_TIDE", "ENEMY_SAND", "ENEMY_PRISM", "ENEMY_HEART" }
+M.BOSS_MODS = { [6] = "stone_wall", [12] = "frost_aura", [18] = "ash_bombs", [24] = "void_chains", [30] = "overlord_chaos",
+	[36] = "frost_aura", [42] = "stone_wall", [48] = "ash_bombs", [54] = "void_chains", [60] = "overlord_chaos" }
+
+-- ---------------------------------------------------------------- strength curve
+-- What a regular player looks like at each tier (tier = campaign stage number; heroic, arena, trial,
+-- gauntlet and abyss use the same scale). lvl: card level, moves: per turn, cmd: commander level,
+-- atk: talents, synergy and rarer squads on top of the card level.
+-- Measured by tools/lua/economy.lua (30 days of play by the real rules), see docs/ECONOMY.md.
+M.CURVE = {
+	{ t = 1,   lvl = 1.0, moves = 3,   cmd = 1,   atk = 1.05 },
+	{ t = 6,   lvl = 3.0, moves = 3.5, cmd = 15,  atk = 1.30 },
+	{ t = 12,  lvl = 4.1, moves = 4,   cmd = 38,  atk = 1.60 },
+	{ t = 18,  lvl = 4.4, moves = 4,   cmd = 57,  atk = 1.85 },
+	{ t = 24,  lvl = 4.7, moves = 4.5, cmd = 74,  atk = 2.05 },
+	{ t = 30,  lvl = 5.0, moves = 5,   cmd = 88,  atk = 2.20 },
+	{ t = 42,  lvl = 5.8, moves = 5,   cmd = 108, atk = 2.35 },
+	{ t = 60,  lvl = 7.0, moves = 5.5, cmd = 126, atk = 2.38 },
+	{ t = 94,  lvl = 8.0, moves = 6.5, cmd = 148, atk = 2.45 },
+	{ t = 130, lvl = 9.2, moves = 7,   cmd = 178, atk = 2.55 },
 }
 
--- Expected player build when first reaching stage n (avg card level, moves, commander HP).
--- Enemies are scaled against it; the simulation calibrates HP_K / BOSS_K.
-function M.expected_build(n)
-	local lvl = 1 + math.floor((n - 1) / 4)
-	local moves = math.min(config.MAX_MOVES, config.START_MOVES + math.floor((n - 1) / 5))
-	local cmd = 1 + 3 * (lvl - 1) + math.floor(n / 2)
-	return lvl, moves, config.commander_hp(cmd, moves, 0)
+local function curve_at(t)
+	local C = M.CURVE
+	t = math.max(1, t)
+	local i = 1
+	while i < #C - 1 and t > C[i + 1].t do i = i + 1 end
+	local a, b = C[i], C[i + 1]
+	local k = (t - a.t) / (b.t - a.t) -- past the last point it keeps the last slope
+	local function mix(f) return a[f] + (b[f] - a[f]) * k end
+	return mix("lvl"), math.min(config.MAX_MOVES, mix("moves")), mix("cmd"), mix("atk")
 end
 
-M.HP_K = 0.66
-M.BOSS_K = 1.20
--- Per-boss tuning from the headless sim: keeps every boss in the 35-65% band.
-M.BOSS_TUNE = { [6] = 2.15, [12] = 1.25, [18] = 1.00, [24] = 1.95, [30] = 1.95 }
--- Gentle onboarding ramp: early enemies get less HP
-local function hp_ramp(n)
-	if n <= 6 then return 0.62 + n * 0.02 end
-	if n <= 12 then return 0.9 end
+-- Expected player build at tier t: card level, moves per turn, commander HP, attack multiplier.
+function M.expected_build(t)
+	local lvl, moves, cmd, atk = curve_at(t)
+	local mv = math.floor(moves + 0.001)
+	return math.max(1, math.floor(lvl + 0.5)), mv, config.commander_hp(math.floor(cmd + 0.5), mv, 0), atk * (1 + 0.22 * (lvl - 1))
+end
+
+-- One number for "how strong is this build": survivability x damage per turn.
+function M.strength(hp, moves, dmg) return hp * moves * dmg end
+
+-- Tier whose expected build is as strong as the given one (player_power()).
+function M.tier_for(power)
+	local want = M.strength(power.hp, power.moves, power.dmg)
+	local lo, hi = 1, 260
+	for _ = 1, 24 do
+		local mid = (lo + hi) / 2
+		local lvl, moves, cmd, atk = curve_at(mid)
+		local have = M.strength(config.commander_hp(cmd, moves, 0), moves, atk * (1 + 0.22 * (lvl - 1)))
+		if have < want then lo = mid else hi = mid end
+	end
+	return lo
+end
+
+-- Strength of a stage as the player sees it, next to progress.rating().
+function M.rating(n, heroic) return (heroic and n + config.HEROIC.tier_shift or n) * 10 end
+function M.abyss_rating(floor) return math.floor((config.ABYSS.start_tier + floor * config.ABYSS.tier_step) * 10 + 0.5) end
+
+-- Enemy HP = turns the player needs x his damage per turn; enemy damage = share of the player's HP per
+-- turn. Both sides of the fight therefore keep the same length at any tier.
+M.ENEMY_HP = 200     -- per player move and unit of damage
+M.MOVES_POW = 1.6    -- extra moves snowball (specials, skills, ultimate): enemy HP grows faster than moves
+M.ENEMY_ATK = 0.95
+M.ATK_LATE = 0.006   -- enemy damage grows a little faster than the player's HP
+M.STAGE_HP = 0.90    -- ordinary stages
+M.BOSS_HP = 1.25
+M.BOSS_ATK = 1.06
+-- Per-boss tuning from tools/lua/balance.lua
+M.BOSS_TUNE = {
+	[6] = 1.60, [12] = 1.42, [18] = 0.90, [24] = 1.25, [30] = 1.50, [36] = 1.25, [42] = 1.70, [48] = 1.20, [54] = 1.15, [60] = 0.90,
+	[-6] = 1.45, [-12] = 1.04, [-18] = 1.07, [-24] = 0.97, [-30] = 1.50, [-36] = 0.90, [-42] = 1.50, [-48] = 0.78, [-54] = 0.78, [-60] = 0.80,
+}
+-- Gentle onboarding ramp
+local function ramp(n)
+	if n <= 6 then return 0.62 + n * 0.03 end
+	if n <= 12 then return 0.80 + (n - 6) * 0.03 end
 	return 1
 end
 
--- Early campaign pays noticeably better so the first upgrades land every 2 battles.
+-- Campaign gold grows from stage to stage and never drops.
 local function stage_gold(n)
 	if n <= 6 then return 75 + n * 18 end
-	return 40 + n * 12
+	return 183 + (n - 6) * 6
 end
 
--- Rarer squads hit much harder (legendary ~2x a common). Pick the level that gives roughly the
--- power of a reference common/rare squad at `lvl`, so variety does not spike difficulty.
+-- Rarer squads hit harder: k brings any squad to the exact strength of the stage, so variety of the
+-- enemy line-up does not spike the difficulty. lvl is what the player sees.
 local POWER_REF = { red = 7, yellow = 12, purple = 18 }
--- Traits and stronger skills of rare squads are worth extra power
 local RARITY_K = { common = 1, rare = 1.08, epic = 1.25, legendary = 1.35 }
-function M.level_for_power(id, col, lvl)
+local function squad_for(id, col, lvl, atk)
 	local info = squads_db.get(id)
-	local target = POWER_REF[col] * (1 + 0.22 * (lvl - 1))
-	local eff = info.base_atk * (RARITY_K[info.rarity] or 1)
-	return math.max(1, math.min(10, math.floor(1 + (target / eff - 1) / 0.22 + 0.5)))
+	local show = math.max(1, math.min(10, math.floor(lvl + 0.5)))
+	local eff = info.base_atk * (RARITY_K[info.rarity] or 1) * (1 + 0.22 * (show - 1))
+	return { id = id, lvl = show, k = POWER_REF[col] * atk / eff }
+end
+
+local BASE_HP1 = config.commander_hp(1, config.START_MOVES, 0)
+-- Numbers of an enemy army at tier t. ids: { red =, yellow =, purple = }, hp_k / atk_k: fight type.
+-- moves: fixed enemy moves (its damage per turn stays the same, spread over more or fewer moves).
+function M.army(t, ids, hp_k, atk_k, moves)
+	local lvl, pm, hp, dmg = M.expected_build(t)
+	local em = math.max(1, math.min(6, moves or pm))
+	local atk = M.ENEMY_ATK * (1 + M.ATK_LATE * math.min(100, t)) * (hp / BASE_HP1) * (config.START_MOVES / em) * (atk_k or 1)
+	local sq = {}
+	for _, col in ipairs(config.ATTACK_COLORS) do sq[col] = squad_for(ids[col], col, lvl, atk) end
+	return { hp = math.floor(M.ENEMY_HP * config.START_MOVES * (pm / config.START_MOVES) ^ M.MOVES_POW * dmg * (hp_k or 1) + 0.5), moves = em, squads = sq, lvl = lvl }
 end
 
 local function stage_board_cfg(n)
@@ -126,7 +201,17 @@ local function stage_board_cfg(n)
 	elseif n <= 22 then cfg = { ice = 3, curses = 1, empowered = 2, allow_empowered = true, freeze_chance = 0.30 }
 	elseif n <= 24 then cfg = { holes = { { 4, 3 }, { 4, 5 } }, stones = { { 2, 4, 2 }, { 6, 4, 2 } }, curses = 2, allow_empowered = true, freeze_chance = 0.25 }
 	elseif n <= 27 then cfg = { holes = { { 4, 4 } }, stones = { { 2, 2, 2 }, { 6, 6, 2 } }, ice = 2, curses = 1, empowered = 2, allow_empowered = true, freeze_chance = 0.25 }
-	else cfg = { holes = { { 4, 4 } }, stones = { { 3, 3, 2 }, { 5, 5, 2 } }, ice = 2, curses = 2, empowered = 2, allow_empowered = true, freeze_chance = 0.30, curse_chance = 0.25 }
+	elseif n <= 30 then cfg = { holes = { { 4, 4 } }, stones = { { 3, 3, 2 }, { 5, 5, 2 } }, ice = 2, curses = 2, empowered = 2, allow_empowered = true, freeze_chance = 0.30, curse_chance = 0.25 }
+	else
+		-- Regions 6-10: every region has its own board, the second half of it gets denser.
+		local hard = (n - 1) % 6 >= 3
+		local zone = math.floor((n - 1) / 6) + 1
+		if zone == 6 then cfg = { ice = hard and 5 or 4, holes = hard and { { 2, 4 }, { 6, 4 } } or nil, freeze_chance = 0.35, empowered = 2 }
+		elseif zone == 7 then cfg = { stones = hard and { { 3, 2, 2 }, { 3, 6, 2 }, { 5, 4, 2 } } or { { 4, 2, 2 }, { 4, 6, 2 } }, empowered = 3, curses = hard and 1 or nil }
+		elseif zone == 8 then cfg = { curses = hard and 3 or 2, curse_chance = 0.30, holes = { { 4, 4 } }, empowered = 2 }
+		elseif zone == 9 then cfg = { ice = 2, stones = { { 4, 4, 2 } }, empowered = 3, freeze_chance = 0.25, holes = hard and { { 1, 1 }, { 1, 7 } } or nil }
+		else cfg = { holes = { { 3, 4 }, { 5, 4 } }, stones = hard and { { 4, 2, 2 }, { 4, 6, 2 } } or nil, ice = 2, curses = 2, empowered = 2, freeze_chance = 0.30, curse_chance = 0.25 } end
+		cfg.allow_empowered = true
 	end
 	-- Chained crystals debut in the second biome (stage 7+): a 2-hit spatial puzzle.
 	if n >= 7 then
@@ -136,92 +221,90 @@ local function stage_board_cfg(n)
 	return cfg
 end
 
-local function gen_stage(n, hand)
+-- Fights arrive in waves on the same board; prepared specials stay.
+local function make_waves(st, fracs)
+	local waves, left = {}, st.hp
+	for i, f in ipairs(fracs) do
+		local last = i == #fracs
+		local hp = last and left or math.floor(st.hp * f + 0.5)
+		left = left - hp
+		waves[i] = {
+			hp = hp, moves = st.moves, squads = st.squads, name_key = st.name_key, face = st.face,
+			boss = st.boss and last or nil,
+		}
+	end
+	return waves
+end
+
+-- heroic: the same stage at tier n + shift, the board stays as in the normal mode of that stage or harder.
+local function gen_stage(n, hand, heroic)
 	local r = rng.new(n * 7919 + 17)
 	local biome = math.floor((n - 1) / M.STAGES_PER_BIOME) + 1
 	local in_biome = (n - 1) % M.STAGES_PER_BIOME + 1
 	local boss = in_biome == M.STAGES_PER_BIOME
-	local lvl, moves, hp = M.expected_build(n)
-	local tier = math.min(7, 1 + math.floor((n + 2) / 5))
-	local squads = {}
+	local t = heroic and n + config.HEROIC.tier_shift or n
+	if heroic then hand = nil end
+	local top = math.min(7, 1 + math.floor((t + 2) / 5))
+	local ids = {}
 	for _, col in ipairs(config.ATTACK_COLORS) do
 		local pool = POOLS[col]
-		local pick = (hand and hand.squads[col]) or (boss and pool[tier]) or pool[r:int(math.max(1, tier - 2), tier)]
-		squads[col] = { id = pick, lvl = M.level_for_power(pick, col, lvl + (boss and 1 or 0)) }
+		ids[col] = (hand and hand.squads[col]) or (boss and pool[top]) or pool[r:int(math.max(1, top - 3), top)]
 	end
 	local faces = BIOME_FACES[biome]
 	local chest = boss and "royal" or ((in_biome % 3 == 0) and "silver" or "wood")
-	if boss and n == M.STAGES_PER_BIOME then chest = "silver" end
-	local pre = hp_ramp(n)
-	-- Valley after a boss: the first stage of each biome is a breather (-15% enemy HP).
+	if boss and n == M.STAGES_PER_BIOME and not heroic then chest = "silver" end
+	local pre = heroic and 1 or ramp(n)
+	-- Valley after a boss: the first stage of each region is a breather.
 	if not boss and in_biome == 1 and n > 1 then pre = pre * 0.85 end
-	-- Extra moves per turn are a big power spike: scale late enemy HP with them.
-	local move_k = 1 + 0.06 * math.max(0, moves - 5)
+	local tune = boss and (M.BOSS_HP * (M.BOSS_TUNE[heroic and -n or n] or 1)) or (n > 6 and M.STAGE_HP or 1)
+	local a = M.army(t, ids, pre * tune, (heroic and 1 or math.min(1, n <= 5 and 0.3 + n * 0.12 or 0.8 + n * 0.02)) * (boss and M.BOSS_ATK or 1), hand and hand.moves)
+	local gold = stage_gold(n)
 	local st = {
 		name_key = boss and BOSS_KEYS[biome] or ENEMY_KEYS[r:int(5, 12)],
 		face = boss and faces[3] or faces[r:int(1, 2)],
-		hp = math.floor(hp * M.HP_K * pre * move_k * (boss and M.BOSS_K or 1) * ((boss and M.BOSS_TUNE[n]) or 1) + 0.5),
-		moves = math.max(1, math.min(6, moves)),		diff = n <= 6 and 1 or (n < 14 and 2 or 3),
+		hp = a.hp,
+		moves = a.moves,
+		squads = a.squads,
+		lvl = a.lvl,
+		diff = t <= 6 and 1 or (t < 14 and 2 or 3),
 		chest = chest,
-		gold = stage_gold(n),
-		squads = squads,
+		gold = heroic and math.floor(gold * config.HEROIC.gold_mult + 0.5) or gold,
 		boss = boss,
 		boss_mod = boss and M.BOSS_MODS[n] or nil,
-		waves = nil,
-		board_cfg = stage_board_cfg(n),
+		boss_mod_level = (heroic or n > 30) and 2 or 1,
+		board_cfg = stage_board_cfg(heroic and math.min(60, n + 12) or n),
+		heroic = heroic or nil,
 	}
 	if hand then
 		for k, v in pairs(hand) do
 			if k ~= "squads" then st[k] = v end
 		end
 	end
-	-- Key bosses arrive in 2-3 waves; the board is NOT reset between them.
 	if boss then
-		local wc = (n == 24 or n == 30) and 3 or ((n == 6 or n == 12 or n == 18) and 2 or 0)
-		if wc > 0 then
-			local total = math.floor(st.hp * (wc == 3 and 2.00 or 1.55) + 0.5)
-			local fracs = wc == 3 and { 0.32, 0.33, 0.35 } or { 0.45, 0.55 }
-			local waves = {}
-			for i = 1, wc do
-				waves[i] = {
-					hp = math.floor(total * fracs[i] + 0.5),
-					moves = math.max(1, st.moves - (wc - i)) + (i == wc and 1 or 0),
-					squads = st.squads,
-					name_key = st.name_key,
-					face = st.face,
-					boss = i == wc,
-				}
-			end
-			st.hp = total
-			st.waves = waves
-		end
-	elseif n >= 4 then
-		-- From stage 4 every fight has reinforcements: two waves, same board, specials carried.
-		local total = math.floor(st.hp * 1.12 + 0.5)
-		local first = math.floor(total * 0.55 + 0.5)
-		st.hp = total
-		st.waves = {
-			{ hp = first, moves = st.moves, squads = st.squads, name_key = st.name_key, face = st.face },
-			{ hp = total - first, moves = st.moves, squads = st.squads, name_key = st.name_key, face = st.face },
-		}
+		st.waves = make_waves(st, (n % 12 == 0 or n >= 30) and { 0.30, 0.33, 0.37 } or { 0.45, 0.55 })
+	elseif n >= 4 or heroic then
+		st.waves = make_waves(st, { 0.5, 0.5 })
 	end
 	return st
 end
 
 function M.build()
-	M.STAGES = {}
+	M.STAGES, M.HEROIC = {}, {}
 	for n = 1, M.STAGES_PER_BIOME * #M.BIOMES do
-		local st = gen_stage(n, HAND[n])
-		st.id = n
-		st.zone = math.floor((n - 1) / M.STAGES_PER_BIOME) + 1
-		M.STAGES[n] = st
+		for mode, list in pairs({ normal = M.STAGES, heroic = M.HEROIC }) do
+			local st = gen_stage(n, HAND[n], mode == "heroic")
+			st.id = n
+			st.zone = math.floor((n - 1) / M.STAGES_PER_BIOME) + 1
+			list[n] = st
+		end
 	end
 	M.COUNT = #M.STAGES
 end
 M.build()
 
-function M.get_stage(id)
-	return M.STAGES[math.max(1, math.min(#M.STAGES, id or 1))]
+function M.get_stage(id, heroic)
+	local list = heroic and M.HEROIC or M.STAGES
+	return list[math.max(1, math.min(M.COUNT, id or 1))]
 end
 
 function M.biome(stage_id)
@@ -246,131 +329,135 @@ local PVP_NAMES = {
 }
 local PVP_FACES = { "face_orc", "face_skeleton", "face_necromancer", "face_goblin", "face_dragon" }
 
-function M.pvp_opponent(prestige, seed, player_power)
+local POOL_TOP = 7
+local ARENAS = { "arena_bg", "arena_bg_void", "arena_bg_lava" }
+
+-- Arena rival: a computer-led army close to the player's own strength. Leagues make it stronger, a
+-- losing streak lowers prestige and the rivals with it.
+function M.pvp_opponent(prestige, seed, power)
 	local r = rng.new(seed or 1337)
 	prestige = prestige or 0
-	local tier = math.floor(prestige / 75)
-	-- Prestige maps to an "equivalent campaign stage"; then blend toward the player's own build
-	-- so the bot is a fair mirror (losing streaks lower prestige -> easier bots).
-	local eq = math.max(2, math.min(M.COUNT, 2 + math.floor(prestige / 60)))
-	local lvl, moves, hp = M.expected_build(eq)
-	hp = hp * M.HP_K
-	if player_power then
-		hp = (hp + player_power.hp) / 2
-		moves = (moves + player_power.moves) / 2
-		lvl = (lvl + player_power.avg_lvl) / 2
-	end
-	hp = math.floor(hp * (0.82 + r:float() * 0.16) + 0.5)
-	moves = math.max(1, math.min(6, math.floor(moves + 0.5)))
-	lvl = math.max(1, math.min(9, math.floor(lvl + 0.5)))
-	local diff = tier >= 4 and 3 or (tier >= 2 and 2 or 1)
+	local league = config.league_index(prestige)
+	local t = power and M.tier_for(power) or (2 + prestige / 60)
+	local ladder = math.floor(prestige / 75)
+	local diff = ladder >= 4 and 3 or (ladder >= 2 and 2 or 1)
 	local roll = r:float()
-	local chest = roll < 0.10 and "royal" or (roll < 0.42 and "silver" or "wood")
-	local pool_top = math.max(2, math.min(7, 2 + math.floor(tier / 2)))
-	local sq = {}
-	for _, col in ipairs(config.ATTACK_COLORS) do
-		local id = POOLS[col][r:int(1, pool_top)]
-		sq[col] = { id = id, lvl = M.level_for_power(id, col, lvl) }
-	end
-	local arena_list = { "arena_bg", "arena_bg_void", "arena_bg_lava" }
+	local chest = roll < 0.08 and "royal" or (roll < 0.36 and "silver" or "wood")
+	local top = math.max(2, math.min(POOL_TOP, 2 + math.floor(ladder / 2)))
+	local ids = {}
+	for _, col in ipairs(config.ATTACK_COLORS) do ids[col] = POOLS[col][r:int(1, top)] end
+	local a = M.army(t, ids, (M.ARENA_HP + league * M.ARENA_STEP) * (0.94 + r:float() * 0.12), M.ARENA_ATK + league * M.ARENA_STEP)
 	return {
 		is_pvp = true,
 		name = r:pick(PVP_NAMES),
 		face = r:pick(PVP_FACES),
 		prestige = math.max(0, prestige + r:int(-20, 25)),
-		hp = hp,
-		moves = moves,
+		hp = a.hp,
+		moves = a.moves,
+		squads = a.squads,
 		diff = diff,
 		chest = chest,
-		gold = 45 + tier * 18,
-		squads = sq,
-		arena = arena_list[(tier % #arena_list) + 1],
-		board_cfg = { empowered = 2, allow_empowered = true, holes = tier >= 2 and { { 4, 4 } } or nil },
+		gold = 45 + math.min(20, ladder) * 4,
+		arena = ARENAS[(ladder % #ARENAS) + 1],
+		board_cfg = { empowered = 2, allow_empowered = true, holes = ladder >= 2 and { { 4, 4 } } or nil },
 	}
 end
+M.ARENA_HP, M.ARENA_ATK, M.ARENA_STEP = 0.78, 0.84, 0.03
 
--- Daily Trial: one boss of an already reached biome per calendar day, rotating by day id.
--- Its strength blends the campaign curve with the player's build (like PvP bots), a bit
--- tougher than a PvP bot, so it stays a fair "boss of the day" at any progress level.
-function M.trial_boss(day, max_unlocked, player_power)
+-- Daily Trial: one boss of an already reached region per calendar day, a bit tougher than an arena rival.
+function M.trial_boss(day, max_unlocked, power)
 	local r = rng.new((day or 1) * 4721 + 3)
 	local reached = math.max(1, math.min(#M.BIOMES, math.ceil((max_unlocked or 1) / M.STAGES_PER_BIOME)))
 	local biome_i = (day or 1) % reached + 1
 	local boss = M.get_stage(biome_i * M.STAGES_PER_BIOME)
-	local eq = math.max(3, math.min(M.COUNT, max_unlocked or 1))
-	local lvl, moves, hp = M.expected_build(eq)
-	hp = hp * M.HP_K
-	if player_power then
-		hp = (hp + player_power.hp) / 2
-		moves = (moves + player_power.moves) / 2
-		lvl = (lvl + player_power.avg_lvl) / 2
-	end
-	hp = math.floor(hp * (1.0 + r:float() * 0.1) + 0.5)
-	moves = math.max(1, math.min(6, math.floor(moves + 0.5)))
-	lvl = math.max(1, math.min(9, math.floor(lvl + 0.5)))
-	local sq = {}
-	for _, col in ipairs(config.ATTACK_COLORS) do
-		local id = boss.squads[col].id
-		sq[col] = { id = id, lvl = M.level_for_power(id, col, lvl) }
-	end
+	local ids = {}
+	for _, col in ipairs(config.ATTACK_COLORS) do ids[col] = boss.squads[col].id end
+	local a = M.army(power and M.tier_for(power) or max_unlocked or 1, ids, M.TRIAL_HP * (1 + r:float() * 0.1), M.TRIAL_ATK)
 	return {
 		is_trial = true,
 		biome = biome_i,
 		name_key = boss.name_key,
 		face = boss.face,
-		hp = hp,
-		moves = moves,
+		hp = a.hp,
+		moves = a.moves,
+		squads = a.squads,
 		diff = math.max(2, boss.diff),
-		gold = 80 + eq * 14,
-		diamonds = 10,
+		gold = 100 + math.min(60, max_unlocked or 1) * 5,
+		diamonds = 8,
 		chest = "silver",
-		squads = sq,
 		arena = M.BIOMES[biome_i].arena,
 		board_cfg = boss.board_cfg,
 		boss_mod = boss.boss_mod,
+		boss_mod_level = boss.boss_mod_level,
 	}
 end
+M.TRIAL_HP, M.TRIAL_ATK = 1.05, 0.95
 
--- Endless Gauntlet: a 5-step run. Enemies scale with the step and blend with the player's build.
-function M.gauntlet_enemy(step, player_power, seed)
+-- Gauntlet: a 5-step run with carried HP, rivals follow the player's strength.
+function M.gauntlet_enemy(step, power, seed)
 	step = math.max(1, math.min(config.SURVIVAL.battles, step or 1))
 	local r = rng.new(seed or (step * 913 + 5))
-	local eq = math.min(M.COUNT, 2 + step * 4)
-	local lvl, moves, hp = M.expected_build(eq)
-	hp = hp * M.HP_K
-	if player_power then
-		hp = (hp + player_power.hp) / 2
-		moves = (moves + player_power.moves) / 2
-		lvl = (lvl + player_power.avg_lvl) / 2
-	end
 	local boss = step == config.SURVIVAL.battles
-	local scale = 0.82 + step * 0.11
-	hp = math.floor(hp * scale * (boss and 1.18 or 1) * (0.92 + r:float() * 0.16) + 0.5)
-	moves = math.max(1, math.min(6, math.floor(moves + 0.5)))
-	lvl = math.max(1, math.min(9, math.floor(lvl + 0.5)))
-	local tier = math.max(1, math.min(7, 2 + step))
-	local sq = {}
+	local tier = math.max(1, math.min(POOL_TOP, 2 + step))
+	local ids = {}
 	for _, col in ipairs(config.ATTACK_COLORS) do
-		local pool = POOLS[col]
-		local id = boss and pool[7] or pool[r:int(math.max(1, tier - 2), math.min(7, tier))]
-		sq[col] = { id = id, lvl = M.level_for_power(id, col, lvl + (boss and 1 or 0)) }
+		ids[col] = boss and POOLS[col][POOL_TOP] or POOLS[col][r:int(math.max(1, tier - 2), tier)]
 	end
-	local arenas = { "arena_bg", "arena_bg_void", "arena_bg_lava" }
+	local t = power and M.tier_for(power) or (2 + step * 4)
+	local hp_k = (M.GAUNTLET_HP + step * 0.07) * (boss and 1.15 or 1) * (0.95 + r:float() * 0.1)
+	local a = M.army(t, ids, hp_k, M.GAUNTLET_ATK + step * 0.04)
 	return {
 		is_survival = true,
 		step = step,
 		name_key = boss and "ENEMY_OVERLORD" or ENEMY_KEYS[math.min(#ENEMY_KEYS, 3 + step)],
 		face = boss and "face_dragon" or r:pick(PVP_FACES),
-		hp = hp,
-		moves = moves,
+		hp = a.hp,
+		moves = a.moves,
+		squads = a.squads,
 		diff = math.min(3, 1 + math.floor(step / 2)),
 		gold = 55 + step * 22,
-		squads = sq,
-		arena = arenas[((step - 1) % #arenas) + 1],
-		board_cfg = stage_board_cfg(eq),
+		arena = ARENAS[((step - 1) % #ARENAS) + 1],
+		board_cfg = stage_board_cfg(math.min(24, 2 + step * 4)),
 		boss = boss,
 		boss_mod = boss and "ash_bombs" or nil,
 	}
+end
+M.GAUNTLET_HP, M.GAUNTLET_ATK = 0.45, 0.50
+
+-- Abyss: endless ladder. Floors do not adapt to the player: every floor is a fixed wall to grow over.
+function M.abyss_enemy(floor)
+	floor = math.max(1, floor or 1)
+	local r = rng.new(floor * 3301 + 7)
+	local t = config.ABYSS.start_tier + floor * config.ABYSS.tier_step
+	local boss = floor % 10 == 0
+	local ids = {}
+	for _, col in ipairs(config.ATTACK_COLORS) do ids[col] = POOLS[col][boss and POOL_TOP or r:int(2, POOL_TOP)] end
+	local a = M.army(t, ids, boss and 1.2 or 1, 1)
+	local mods = { "frost_aura", "ash_bombs", "void_chains", "stone_wall", "overlord_chaos" }
+	return {
+		is_abyss = true,
+		floor = floor,
+		name_key = boss and BOSS_KEYS[(floor / 10 - 1) % #BOSS_KEYS + 1] or ENEMY_KEYS[r:int(5, 12)],
+		face = r:pick(PVP_FACES),
+		hp = a.hp,
+		moves = a.moves,
+		squads = a.squads,
+		diff = 3,
+		arena = ARENAS[floor % #ARENAS + 1],
+		board_cfg = stage_board_cfg(12 + (floor * 5) % 40),
+		boss = boss,
+		boss_mod = boss and mods[(floor / 10 - 1) % #mods + 1] or nil,
+		boss_mod_level = floor > 20 and 2 or 1,
+	}
+end
+
+-- One-time reward of an abyss floor.
+function M.abyss_reward(floor)
+	local rw = { gold = 100 + math.min(60, floor) * 5 }
+	if floor % 10 == 0 then rw.diamonds, rw.chest = 25, "royal"
+	elseif floor % 5 == 0 then rw.diamonds, rw.chest = 10, "silver"
+	else rw.chest = "wood" end
+	return rw
 end
 
 return M

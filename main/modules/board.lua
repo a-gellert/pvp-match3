@@ -837,7 +837,7 @@ local function run_cascades(b, initial_clear_map, pivot1, pivot2)
 
 		local cleared_info = {}
 		local counts = { red = 0, yellow = 0, purple = 0, green = 0, blue = 0 }
-		local direct_stone = {}
+		local direct_stone, direct_chain = {}, {}
 		local stones_hit, stones_broken, melted, curse_cells, empowered_cells = {}, {}, {}, {}, {}
 		local chains_hit, chains_broken = {}, {}
 		local curses_cleared = 0
@@ -854,6 +854,7 @@ local function run_cascades(b, initial_clear_map, pivot1, pivot2)
 						stones_hit[#stones_hit + 1] = { r = p.r, c = p.c, hp = g.hp }
 					end
 				elseif is_gem(g) then
+					if g.chains then direct_chain[key(p.r, p.c)] = true end
 					break_chains(g, p.r, p.c, chains_hit, chains_broken)
 					if not g.chains then
 						if counts[g.color] then
@@ -916,7 +917,7 @@ local function run_cascades(b, initial_clear_map, pivot1, pivot2)
 								stones_hit[#stones_hit + 1] = { r = nr, c = nc, hp = ng.hp }
 							end
 						elseif ng and ng.chains then
-							break_chains(ng, nr, nc, chains_hit, chains_broken)
+							if not direct_chain[k] then break_chains(ng, nr, nc, chains_hit, chains_broken) end
 						elseif ng and ng.ice then
 							ng.ice = nil
 							melted[#melted + 1] = { r = nr, c = nc }
@@ -1146,7 +1147,7 @@ local function run_blast(b, initial_clear_map, spawned_spec)
 
 	local cleared_info = {}
 	local counts = { red = 0, yellow = 0, purple = 0, green = 0, blue = 0 }
-	local direct_stone = {}
+	local direct_stone, direct_chain = {}, {}
 	local stones_hit, stones_broken, melted, curse_cells, empowered_cells = {}, {}, {}, {}, {}
 	local chains_hit, chains_broken = {}, {}
 	local curses_cleared = 0
@@ -1164,6 +1165,7 @@ local function run_blast(b, initial_clear_map, spawned_spec)
 					stones_hit[#stones_hit + 1] = { r = p.r, c = p.c, hp = g.hp }
 				end
 			elseif is_gem(g) then
+				if g.chains then direct_chain[key(p.r, p.c)] = true end
 				break_chains(g, p.r, p.c, chains_hit, chains_broken)
 				if not g.chains then
 					if counts[g.color] then
@@ -1227,7 +1229,7 @@ local function run_blast(b, initial_clear_map, spawned_spec)
 							stones_hit[#stones_hit + 1] = { r = nr, c = nc, hp = ng.hp }
 						end
 					elseif ng and ng.chains then
-						break_chains(ng, nr, nc, chains_hit, chains_broken)
+						if not direct_chain[k] then break_chains(ng, nr, nc, chains_hit, chains_broken) end
 					elseif ng and ng.ice then
 						ng.ice = nil
 						melted[#melted + 1] = { r = nr, c = nc }
@@ -1345,7 +1347,7 @@ end
 
 -- Shallow copy of grid for AI simulation
 function M.clone_grid_only(b)
-	return { grid = clone_grid(b.grid), rng = b.rng }
+	return { grid = clone_grid(b.grid), rng = b.rng, cross_rocket = b.cross_rocket }
 end
 
 return M

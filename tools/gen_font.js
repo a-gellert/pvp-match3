@@ -14,6 +14,10 @@ const used = util.collectTextChars(util.projectLuaFiles());
 
 const codepoints = new Set();
 for (let c = 32; c < 127; c++) codepoints.add(c);
+// Leaderboard names are typed by players: the whole Latin-1 and Russian alphabets.
+for (let c = 0xc0; c <= 0xff; c++) if (ttf.has(c)) codepoints.add(c);
+for (let c = 0x410; c <= 0x44f; c++) codepoints.add(c);
+for (const c of [0x401, 0x451]) codepoints.add(c);
 
 const skipped = [];
 for (const [cp, where] of used) {

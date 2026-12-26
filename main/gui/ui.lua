@@ -113,6 +113,7 @@ M.gen = 0
 M.popup_gen = 0
 M.layer = "screen"
 M.layers = {}
+M.hits = {} -- [layer] = tap targets, see hit_list
 M.druid = nil
 
 -- ---------------------------------------------------------------- Druid layers
@@ -131,12 +132,20 @@ end
 function M.open_layer(layer)
 	M.close_layer(layer)
 	M.layers[layer] = druid.new(M.context)
+	M.hits[layer] = {}
 	M.set_layer(layer)
 	return M.layers[layer]
 end
 
 function M.close_layer(layer)
 	local d = M.layers[layer]
+	-- a rebuilt screen (a reward was claimed, the window was resized) keeps its scroll position
+	for key, it in pairs(M.scrolls) do
+		if it.layer == layer then
+			M.scroll_pos[key] = it.scroll.position.y
+			M.scrolls[key] = nil
+		end
+	end
 	if d then
 		-- Druid schedules late_init (button stencil lookup) with timer.delay(0) and final() does not
 		-- cancel it: a layer opened and closed within one frame would hit its deleted nodes.
@@ -263,7 +272,22 @@ function M.button(node, fn, opts)
 	b.base_color = gui.get_color(node)
 	b.silent = opts.silent
 	if opts.disabled then b:set_enabled(false) end
+	local list = M.hits[M.layer]
+	if list then list[#list + 1] = { node = node, id = opts.id, b = b } end
 	return b
+end
+
+-- Tap targets of a layer in virtual coordinates, for browser tests (main/modules/beacon.lua).
+function M.hit_list(layer)
+	local out = {}
+	for _, h in ipairs(M.hits[layer] or {}) do
+		local ok, p = pcall(M.world, h.node)
+		if ok then
+			local text = h.b.text_node and gui.get_text(h.b.text_node) or nil
+			out[#out + 1] = { id = h.id or text or "", x = math.floor(p.x), y = math.floor(p.y) }
+		end
+	end
+	return out
 end
 
 -- Sprite button with label and optional icon.
@@ -377,7 +401,10 @@ end
 
 -- Vertical Druid scroll inside a stencil-clipped view. Children go into `content`,
 -- placed from y = 0 (top) downward (negative y). Call set_height(h) after filling.
-function M.scroll(parent, cx, cy, w, h)
+-- key: remember the position under this name between rebuilds (see forget_scrolls).
+M.scrolls, M.scroll_pos = {}, {}
+function M.forget_scrolls() M.scroll_pos = {} end
+function M.scroll(parent, cx, cy, w, h, key)
 	local view = gui.new_box_node(V3(cx, cy, 0), V3(w, h, 0))
 	gui.set_parent(view, parent)
 	gui.set_clipping_mode(view, gui.CLIPPING_MODE_STENCIL)
@@ -392,7 +419,9 @@ function M.scroll(parent, cx, cy, w, h)
 	local r = { view = view, content = content, scroll = sc, w = w, h = h }
 	function r.set_height(ch)
 		sc:set_size(V3(w, math.max(h, ch), 0))
+		if key and M.scroll_pos[key] then sc:scroll_to(V3(0, -M.scroll_pos[key], 0), true) end
 	end
+	if key then M.scrolls[key] = { layer = M.layer, scroll = sc } end
 	return r
 end
 
@@ -561,12 +590,40 @@ function M.ring(parent, x, y, size, color, dur)
 end
 
 function M.float_text(parent, str, x, y, size, color, rise)
-	local n = M.text(parent, str, x, y, size or 28, color or M.WHITE)
+	size = (size or 28) * 1.3
+	local n = M.text(parent, str, x, y, size, color or M.WHITE)
 	M.expire(n, parent, 3)
-	M.pop(n, 0.4, 1, 0.22)
+	local s = size / M.FONT_SIZE -- the size of a text is its scale: popping to 1 would make every text equal
+	M.pop(n, 0.4 * s, s, 0.22)
 	gui.animate(n, "position.y", y + (rise or 64), gui.EASING_OUTQUAD, 0.75, 0.12)
 	gui.animate(n, "color.w", 0, gui.EASING_INQUAD, 0.3, 0.55, function() gui.delete_node(n) end)
 	return n
+end
+
+-- Short message over everything (no reward for a closed video, cloud is offline...).
+-- A deleted node cannot even be compared, so every message has a number and the timer checks the number.
+local toast_id = 0
+function M.hide_toast()
+	toast_id = toast_id + 1
+	if M.toast_node then pcall(gui.delete_node, M.toast_node) end
+	M.toast_node = nil
+end
+
+function M.toast(app, str, seconds)
+	M.hide_toast()
+	local id = toast_id
+	local w = math.min(app.vw - 40, 620)
+	local n = M.slice(nil, "panel_dark", app.vw / 2, app.vh * 0.8, w, 84, M.WHITE, 18)
+	M.toast_node = n
+	M.label(n, str, 0, 2, 21, M.BONE, w - 40, { lines = 2, plain = true })
+	M.pop(n, 0.7, 1, 0.2)
+	timer.delay(seconds or 2.4, false, function()
+		if id == toast_id then M.hide_toast() end
+	end)
+end
+
+function M.raise_toast()
+	if M.toast_node then gui.move_above(M.toast_node, nil) end
 end
 
 -- Big centered banner text that punches in and fades (combos, turn changes).

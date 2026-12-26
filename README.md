@@ -1,49 +1,68 @@
 # Gem Vanguard
 
-Casual dark-fantasy **Match-3 battler** for [Poki](https://poki.com/), made with [Defold](https://defold.com/) and the [Druid](https://github.com/Insality/druid) UI library. Portrait (mobile) and landscape (desktop) layouts adapt to any aspect ratio.
+Turn-based **tap-to-blast battler** for [Yandex Games](https://yandex.ru/games/), made with [Defold](https://defold.com/) 1.14, the [Druid](https://github.com/Insality/druid) UI library and [Playgama Bridge](https://github.com/playgama/bridge-defold). Portrait and landscape layouts adapt to any aspect ratio.
 
-- 7×7 board shared with the enemy in **tap-to-blast** mode (Toon Blast style clusters; classic swap mode is one flag away), 3–7 moves per turn, special gems, cascades and squad rune skills.
-- 21 squads (7 per element, Clash Royale–style cards and upgrades), 30-stage campaign in 5 biomes with multi-wave bosses, stars, PvP ladder with 6 leagues and a 40-step prestige road.
-- Daily Trial (a new boss every day with a win streak), Endless Gauntlet (5 fights + relics), daily quests, 7-day login calendar, free gift every 4 hours, daily shop deals, chest slots with web-friendly timers (0s / 10s / 2m / 7m; every win cuts 45s off the active chest).
-- Progressive-disclosure hub: Battle + Squads after the first 3 onboarding fights, then Tower, Map/Quests and finally Shop + PvP.
-- 10 Poki locales: English, Spanish, Portuguese (BR), Russian, Turkish, Polish, German, French, Italian and Dutch. The language is taken from `PokiSDK.getLanguage()` on the first run and can be changed in Settings.
+- One 7×7 board shared with the enemy: tap a group of two or more gems of one colour and the squad of that colour strikes. Groups of 5 / 7 / 9 leave a line, a bomb or a prism.
+- 21 squads in 3 colours, card upgrades, 3–7 moves per turn, 12 commander talents.
+- 60 campaign stages in 10 regions with 10 bosses, a heroic version of the whole campaign, the endless Abyss, a daily trial boss, a five-fight gauntlet with relics, an arena with 6 leagues.
+- 28-day seasons with a 30-tier pass, daily and weekly quests, 12 achievements, a 7-day calendar, a 40-step prestige road.
+- Chests open at once, there is no energy. Chest odds are visible in the game.
+- 9 products, rewarded videos, interstitials only on the way into a fight, cloud save, leaderboard.
+- 10 languages: English, Russian, Turkish, Spanish, Portuguese (BR), Polish, German, French, Italian, Dutch.
 
-Design and architecture: [docs/DESIGN_DOC.md](docs/DESIGN_DOC.md). Rules for contributors and agents: [AGENTS.md](AGENTS.md).
-
-## Dependencies (`game.project`)
-
-| Library | Version |
+| Document | What is inside |
 | --- | --- |
-| [extension-poki-sdk](https://github.com/defold/extension-poki-sdk) | locked to commit `3e0c329` |
-| [defold-event](https://github.com/Insality/defold-event) | 21 |
-| [Druid](https://github.com/Insality/druid) | 1.3.0 |
+| [docs/DESIGN_DOC.md](docs/DESIGN_DOC.md) | rules of the fight, modes, structure (Russian) |
+| [docs/ECONOMY.md](docs/ECONOMY.md) | currencies, strength curve, chests, prices, simulation results (Russian) |
+| [docs/RELEASE_YANDEX.md](docs/RELEASE_YANDEX.md) | console steps, products, draft and moderation check lists (Russian) |
+| [docs/QA_DEEPSEEK.md](docs/QA_DEEPSEEK.md) | prompt for an AI tester (Russian) |
+| [docs/LOCALIZATION.md](docs/LOCALIZATION.md) | languages and fonts |
+| [AGENTS.md](AGENTS.md) | rules for contributors and agents |
 
 ## Build
 
 ```sh
-sh tools/build_web.sh            # debug web bundle -> bundle/web
-sh tools/build_poki.sh           # release bundle + poki.zip for upload
+sh tools/build_web.sh            # debug   -> bundle/web/GemVanguard
+sh tools/build_web.sh release    # release -> bundle/release/GemVanguard
+sh tools/build_yandex.sh         # tests + release + dist/gem-vanguard-yandex.zip for the console
 ```
 
-Both scripts use the Defold install in `C:/Program Files (x86)/Defold` (override with `DEFOLD=...`).
+The scripts look for Defold in `D:/Programs/Defold`, `C:/Program Files (x86)/Defold` and `C:/Defold` (override with `DEFOLD=...`).
+
+## Checks
+
+```sh
+sh tools/lua/run_all.sh test            # rules, saves, rewards, purchases, ads (LuaJIT, no engine)
+sh tools/lua/run_all.sh balance 40      # win rate on every stage
+sh tools/lua/run_all.sh economy 40      # 40 days of four player types
+node tools/check_fonts.js               # glyphs and equal key sets in all languages
+
+# headless Edge/Chrome with a fake portal (ads, payments, cloud): screenshots and behaviour, exit code 1 on errors
+node tools/web_smoke.js bundle/web/GemVanguard out --list=tools/web/scenarios.json
+node tools/web_smoke.js bundle/web/GemVanguard out --list=tools/web/scenarios.json --only=first_session,buy_gems --size=1280x720
+node tools/web_smoke.js bundle/web/GemVanguard out --screen=shop --lang=de --steps="ready;wait:1;shot:shop"
+```
+
+Store screenshots come from a simulated player of the fifth day:
+
+```sh
+../_tools/luajit/luajit-64.exe tools/lua/make_save.lua 5 > out/save.json
+node tools/web_smoke.js bundle/web/GemVanguard out --list=tools/web/store_shots.json --save=@out/save.json --lang=ru --size=540x960 --dpr=2
+```
+
+LuaJIT is taken from `../_tools/luajit/luajit-64.exe` (override with `LUAJIT=...`). Lua errors are printed only by the debug build, so hunt for errors on `bundle/web`. Runner keys and steps are described at the top of [tools/web_smoke.js](tools/web_smoke.js), portal flags in [tools/web/fake_platform.js](tools/web/fake_platform.js).
 
 ## Generated assets
 
-Do not edit these by hand — regenerate them:
+Do not edit these by hand:
 
 ```sh
-node tools/gen_sprites.js        # main/assets/images, game.atlas, main/gui/sprite_sizes.lua
+node tools/gen_sprites.js        # main/assets/images, game.atlas, main/gui/sprite_sizes.lua, lazy art
 node tools/gen_font.js           # main/assets/fonts/main.font (glyphs used by every .lua under main/)
-node tools/check_fonts.js        # fails when a string needs a glyph the TTF or main.font lacks
-node tools/gen_sounds.js         # SFX + music loop WAVs and main/sounds.go
+node tools/gen_sounds.js         # SFX + music WAVs and main/sounds.go
+powershell -File tools/store_art.ps1   # store/icon_512.png and covers
 ```
 
-## Smoke test
+## Dependencies (`game.project`)
 
-```sh
-node tools/web_smoke.js "bundle/web/GemVanguard" out --screen=home --size=405x720
-node tools/web_smoke.js "bundle/web/GemVanguard" out --size=405x720 --steps="wait:6;click:200,400;wait:2;shot:after"
-node tools/web_smoke.js "bundle/web/GemVanguard" out --screen=language --lang=de --size=540x960
-```
-
-`--screen` jumps to a debug state (`home`, `hub_early`, `cards`, `map`, `shop`, `quests`, `tower`, `battle`, `wave`, `boss_relic`, `onboard`, `stone`, `pvp`, `chest`, `win`, `road`, `stage`, `trial`, `trial_battle`, `trial_win`, `relic`, `relics_ult`, `survival`, `settings`, `language`, `sim`); `--lang` forces a locale. The script prints the number of Lua/JS errors seen in the console; `--cfg=pvp.poki_debug=1` traces the Poki lifecycle and `--cfg=pvp.autoplay=1` plays the board through the normal input path.
+Playgama Bridge 2.5.0, defold-event 21, Druid 1.3.0. The font is Nunito Black under the SIL Open Font License ([main/assets/fonts/LICENSE-Nunito.txt](main/assets/fonts/LICENSE-Nunito.txt)).

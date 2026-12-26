@@ -99,10 +99,9 @@ local function gen_deals(data, day)
 	local rarities = { "common", "rare", r:float() < 0.35 and "epic" or "rare" }
 	if r:float() < 0.08 then rarities[3] = "legendary" end
 	for i, rar in ipairs(rarities) do
-		local pool = {}
-		for _, s in ipairs(squads.LIST) do
-			if s.rarity == rar and not used[s.id] then pool[#pool + 1] = s.id end
-		end
+		local pool, real = squads.pool(rar, squads.region_at(data.max_stage_unlocked))
+		rar = real
+		for k = #pool, 1, -1 do if used[pool[k]] then table.remove(pool, k) end end
 		local id = r:pick(pool)
 		used[id] = true
 		local cnt = r:int(DEAL_COUNT[rar][1], DEAL_COUNT[rar][2])
@@ -113,14 +112,12 @@ end
 
 -- Zero-cost daily card gift: gives the Shop tab a meaningful red dot.
 local FREE_COUNT = { common = 3, rare = 2, epic = 1 }
-local function gen_free_deal(day)
+local function gen_free_deal(data, day)
 	local r = rng.new(day * 977 + 11)
 	local roll = r:float()
 	local rar = roll < 0.05 and "epic" or (roll < 0.40 and "rare" or "common")
-	local pool = {}
-	for _, s in ipairs(squads.LIST) do
-		if s.rarity == rar then pool[#pool + 1] = s.id end
-	end
+	local pool, real = squads.pool(rar, squads.region_at(data.max_stage_unlocked))
+	rar = real
 	return { id = r:pick(pool), count = FREE_COUNT[rar] or 2, claimed = false }
 end
 
@@ -132,7 +129,7 @@ function M.ensure_daily(data)
 		return true
 	end
 	if not d.free_deal then
-		d.free_deal = gen_free_deal(d.day or M.today())
+		d.free_deal = gen_free_deal(data, d.day or M.today())
 		return true
 	end
 	return false
@@ -142,13 +139,13 @@ end
 function M.refresh(data)
 	local day = M.today()
 	local d = data.daily
-	if d and d.day == day then return false end
+	if d and day <= d.day then return false end
 	data.daily = {
 		day = day,
 		quests = gen_quests(data, day),
 		bonus_claimed = false,
 		deals = gen_deals(data, day),
-		free_deal = gen_free_deal(day),
+		free_deal = gen_free_deal(data, day),
 		ad_diamonds = 0,
 	}
 	return true
@@ -211,7 +208,7 @@ end
 -- ---- 7-day login calendar
 function M.login_pending(data)
 	local lg = data.login or {}
-	return lg.last_day ~= M.today()
+	return (lg.last_day or 0) < M.today() -- a clock moved back must not open the same day twice
 end
 
 function M.login_index(data)

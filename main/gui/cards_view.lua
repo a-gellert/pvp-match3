@@ -1,5 +1,5 @@
 -- Squads tab in Clash Royale style: the battle squad (3 big cards, one per gem colour / lane) with a
--- compact "moves per turn" upgrade, then the collection (found cards) and the cards not found yet.
+-- compact "moves per turn" upgrade and commander talents, then the collection (found cards) and the cards not found yet.
 -- Tapping any card opens its info popup (stats, skill, Use / Upgrade). No filters, no duplicates.
 local ui = require "main.gui.ui"
 local widgets = require "main.gui.widgets"
@@ -8,6 +8,7 @@ local squads = require "main.modules.squads"
 local progress = require "main.modules.progress"
 local i18n = require "main.modules.i18n"
 local audio = require "main.modules.audio"
+local talents = require "main.modules.talents"
 
 local M = {}
 local V4 = vmath.vector4
@@ -29,6 +30,7 @@ local function collection()
 		return RANK[a.rarity] < RANK[b.rarity]
 	end)
 	table.sort(missing, function(a, b)
+		if squads.region(a.id) ~= squads.region(b.id) then return squads.region(a.id) < squads.region(b.id) end
 		if a.rarity ~= b.rarity then return RANK[a.rarity] < RANK[b.rarity] end
 		return config.COLOR_INDEX[a.color] < config.COLOR_INDEX[b.color]
 	end)
@@ -75,10 +77,20 @@ local function moves_row(app, parent, cx, y, w)
 				audio.play("blocked")
 				ui.float_text(app.hub_fx, i18n.t("NEED_GOLD"), app.vw / 2, app.vh / 2, 24, ui.RED, 40)
 			end
-		end, { icon = "icon_gold", icon_size = 32, badge = can and 1 or 0 })
+		end, { icon = "icon_gold", icon_size = 32, badge = can and 1 or 0, id = "move_up" })
 	else
 		ui.label(row, i18n.t("MAX_MOVES"), bx, 0, 20, ui.GOLD, bw)
 	end
+end
+
+-- Commander talents: the way in, with free points.
+local function talents_row(app, parent, cx, y, w)
+	local free = progress.talent_points()
+	local open = talents.points(progress.data.commander_lvl) > 0
+	local text = open and i18n.t("TALENTS") .. (free > 0 and ("  +" .. free) or "") or i18n.t("TALENTS_LOCKED", { n = talents.FIRST_LEVEL })
+	ui.btn(parent, progress.can_learn_talent() and "btn_purple" or "btn_dark", cx, y, w, 60, text, 22, function()
+		if open then app.open_popup("talents") else ui.toast(app, i18n.t("TALENTS_LOCKED", { n = talents.FIRST_LEVEL })) end
+	end, { icon = open and "icon_star" or "icon_lock", icon_size = 34, badge = progress.can_learn_talent() and 1 or 0, id = "talents" })
 end
 
 -- The battle squad panel from y = top downward; returns its height.
@@ -86,7 +98,7 @@ local function deck(app, parent, cx, top, w, card_w)
 	local d = progress.data
 	local card_h = math.floor(card_w * 1.5)
 	local syn_h = 46
-	local h = 64 + card_h + 12 + syn_h + 10 + 80
+	local h = 64 + card_h + 12 + syn_h + 10 + 80 + 68
 	ui.slice(parent, "panel_stone", cx, top - h / 2, w, h, ui.WHITE, 22)
 	band(parent, cx, top - 34, w - 24, i18n.t("DECK"), tostring(progress.hero_hp()), "icon_heart")
 	local gap = (w - 24 - card_w * 3) / 2
@@ -102,6 +114,7 @@ local function deck(app, parent, cx, top, w, card_w)
 	local syn_y = top - 66 - card_h - 12 - syn_h / 2
 	widgets.synergy_pill(parent, progress.synergy(), cx, syn_y, w - 24, syn_h)
 	moves_row(app, parent, cx, syn_y - syn_h / 2 - 10 - 35, w - 24)
+	talents_row(app, parent, cx, syn_y - syn_h / 2 - 10 - 70 - 8 - 30, w - 24)
 	return h
 end
 
@@ -147,17 +160,17 @@ function M.build(app, parent, R)
 		-- Left: battle squad (fixed). Right: collection (scroll).
 		local lw = math.min(620, R.w * 0.42)
 		local lcx = R.x0 + lw / 2
-		local card_w = math.floor(math.min(180, (lw - 60) / 3, (R.h - 180) / 1.5))
+		local card_w = math.floor(math.min(180, (lw - 60) / 3, (R.h - 250) / 1.5))
 		deck(app, parent, lcx, R.y1 - 4, lw, card_w)
 		local rw = R.w - lw - 24
 		local rcx = R.x1 - rw / 2
-		local sc = ui.scroll(parent, rcx, R.cy, rw, R.h)
+		local sc = ui.scroll(parent, rcx, R.cy, rw, R.h, "cards")
 		local cols = math.max(4, math.floor(rw / 170))
 		local h = collection_block(app, sc.content, 0, -10, rw - 20, cols)
 		sc.set_height(h + 30)
 	else
 		local w = math.min(R.w, 720)
-		local sc = ui.scroll(parent, R.cx, R.cy, w, R.h)
+		local sc = ui.scroll(parent, R.cx, R.cy, w, R.h, "cards")
 		local card_w = math.floor((w - 24 - 2 * 16) / 3)
 		local top = -6
 		local h = deck(app, sc.content, 0, top, w, card_w)

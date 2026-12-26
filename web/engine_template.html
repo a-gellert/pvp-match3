@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#111521">
+<title>Gem Vanguard</title>
+<link rel="icon" type="image/png" href="icon.png">
+<style>
+html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#111521;overscroll-behavior:none;}
+body{position:fixed;inset:0;}
+*{-webkit-tap-highlight-color:rgba(0,0,0,0);-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;}
+.canvas-app-container{position:absolute;inset:0;overflow:hidden;background:#111521;}
+.canvas-app-canvas-container{position:absolute;inset:0;}
+#canvas{display:block;width:100%;height:100%;outline:none;border:0;touch-action:none;}
+#loader{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5vmin;
+background:radial-gradient(circle at 50% 42%,#3a5590 0%,#1d2a47 48%,#0c111d 100%);transition:opacity .45s;}
+#loader.off{opacity:0;pointer-events:none;}
+#loader img{width:min(46vmin,300px);height:auto;border-radius:16%;filter:drop-shadow(0 12px 24px rgba(0,0,0,.55));animation:bob 2.6s ease-in-out infinite;}
+#bar{width:min(58vmin,340px);height:18px;border-radius:12px;background:#0b101b;border:3px solid #41588a;overflow:hidden;}
+#fill{height:100%;width:4%;border-radius:8px;background:linear-gradient(#ffe08a,#f0a52c);transition:width .25s;}
+#note{display:none;max-width:80vmin;text-align:center;color:#f6e7c8;font:700 18px/1.4 system-ui,sans-serif;}
+#retry{display:none;padding:14px 34px;border:0;border-radius:14px;background:#4cbb4a;color:#fff;font:800 18px system-ui,sans-serif;}
+@keyframes bob{50%{transform:translateY(-8px)}}
+{{{DEFOLD_CUSTOM_CSS_INLINE}}}
+</style>
+</head>
+<body>
+<div id="app-container" class="canvas-app-container">
+	<div id="canvas-container" class="canvas-app-canvas-container">
+		<canvas id="canvas" class="canvas-app-canvas" tabindex="1" width="{{display.width}}" height="{{display.height}}"></canvas>
+	</div>
+	<div id="loader">
+		<img src="emblem.png" alt="">
+		<div id="bar"><div id="fill"></div></div>
+		<div id="note"></div>
+		<button id="retry" type="button"></button>
+	</div>
+</div>
+<script>
+// Заставка держится, пока игра не покажет первый готовый экран (game.gui_script зовёт gvReady).
+var gvText = (function () {
+	var t = {
+		ru: ['Игра не загрузилась. Проверь интернет и попробуй ещё раз', 'Повторить', 'Этот браузер не поддерживает WebGL. Открой игру в другом'],
+		en: ['The game did not load. Check your connection and try again', 'Try again', 'This browser has no WebGL support. Open the game in another one'],
+		tr: ['Oyun yüklenmedi. Bağlantını kontrol edip tekrar dene', 'Tekrar dene', 'Bu tarayıcı WebGL desteklemiyor. Oyunu başka bir tarayıcıda aç'],
+		pt: ['O jogo não carregou. Verifique a conexão e tente de novo', 'Tentar de novo', 'Este navegador não tem WebGL. Abra o jogo em outro']
+	};
+	var l = (new URLSearchParams(location.search).get('lang') || navigator.language || 'en').slice(0, 2).toLowerCase();
+	if (/^(be|uk|kk|uz|ky|tg|hy|az)$/.test(l)) l = 'ru';
+	return t[l] || t.en;
+})();
+function gvProgress(p) { document.getElementById('fill').style.width = Math.max(4, Math.min(100, p)) + '%'; }
+function gvReady() {
+	var l = document.getElementById('loader');
+	if (!l) return;
+	l.className = 'off';
+	setTimeout(function () { if (l.parentNode) l.parentNode.removeChild(l); }, 600);
+}
+function gvFail(i) {
+	var n = document.getElementById('note'), b = document.getElementById('retry');
+	if (!n) return;
+	document.getElementById('bar').style.display = 'none';
+	n.textContent = gvText[i]; n.style.display = 'block';
+	if (i === 0) { b.textContent = gvText[1]; b.style.display = 'block'; b.onclick = function () { location.reload(); }; }
+}
+document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+document.addEventListener('selectstart', function (e) { e.preventDefault(); });
+</script>
+<script type="text/javascript" src="cpp_helper.js"></script>
+<script id="engine-loader" type="text/javascript" src="dmloader.js"></script>
+<script id="engine-setup" type="text/javascript">
+</script>
+<script>
+ProgressView = {
+	addProgress: function () {},
+	updateProgress: function (p) { gvProgress(p); },
+	removeProgress: function () { gvProgress(100); }
+};
+CUSTOM_PARAMETERS['unsupported_webgl_callback'] = function () { gvFail(2); };
+</script>
+<script id="engine-start" type="text/javascript" merge="keep">
+// Порядок Playgama Bridge: сначала Bridge, затем движок. Bridge лежит в архиве (файл кладёт расширение
+// bridge-defold): игра не ждёт чужой сервер, а площадка проверяет ровно тот код, который опубликован.
+var engineStarted = false;
+
+function initializeBridge() {
+	bridge.engine = 'defold';
+	bridge.gameVersion = '{{project.version}}';
+	bridge.initialize().then(function () {
+		if (engineStarted) return;
+		engineStarted = true;
+		if (typeof ProgressUpdater !== 'undefined') {
+			bridge.setGameLoadingProgress(0);
+			ProgressUpdater.addListener(function (p) { bridge.setGameLoadingProgress(p); });
+		}
+		EngineLoader.load('canvas', '{{exe-name}}');
+	}).catch(function (e) {
+		console.error('bridge init failed', e);
+		gvFail(0);
+	});
+}
+
+(function () {
+	var s = document.createElement('script');
+	s.src = './playgama-bridge.js';
+	s.onload = initializeBridge;
+	s.onerror = function () { gvFail(0); };
+	document.head.appendChild(s);
+})();
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
--- Quests tab (Druid scroll): 7-day login calendar, 3 daily quests, all-done bonus chest,
--- reset timer and the next trophy-road milestone.
+-- Quests tab (Druid scroll): 7-day login calendar, 3 daily quests with a bonus chest, 3 weekly quests,
+-- the next trophy-road milestone and achievements.
 local ui = require "main.gui.ui"
 local widgets = require "main.gui.widgets"
 local config = require "main.modules.config"
@@ -7,6 +7,8 @@ local progress = require "main.modules.progress"
 local quests = require "main.modules.quests"
 local i18n = require "main.modules.i18n"
 local audio = require "main.modules.audio"
+local goals = require "main.modules.goals"
+local season = require "main.modules.season"
 
 local M = {}
 local V4 = vmath.vector4
@@ -57,41 +59,47 @@ local function calendar(app, C, y, w)
 	return th
 end
 
+local ROW_H = 116
+
+local function claimed_popup(app, reward, title)
+	if not reward then return end
+	audio.play("quest")
+	app.open_popup("reward", { reward = reward, title = title })
+end
+
 local function quest_row(app, C, idx, q, y, w)
 	local def = quests.BY_ID[q.id]
-	local done = quests.is_done(q)
-	local h = 128
-	local box = ui.slice(C, q.claimed and "panel_dark" or (done and "card_rare" or "panel_stone"), 0, y, w, h, q.claimed and V4(0.7, 0.72, 0.8, 1) or ui.WHITE, 20)
-	ui.icon(box, QUEST_ICON[def.stat] or "icon_quest", -w / 2 + 54, 6, 64)
-	local tx = -w / 2 + 104
-	local tw = w - 104 - 200
-	ui.label(box, i18n.t("Q_" .. q.id, { n = q.target }), tx, 22, 20, ui.BONE, tw, { pivot = gui.PIVOT_W })
-	ui.bar(box, tx + tw / 2, -18, tw, 28, math.min(1, q.prog / q.target), done and ui.GREEN or ui.BLUE,
-		{ text = math.min(q.prog, q.target) .. " / " .. q.target, text_size = 17 })
-	local rw = { gold = q.gold, diamonds = q.diamonds }
-	local bx = w / 2 - 94
-	if q.claimed then
-		ui.box(box, "icon_check", bx, 0, 56, 56)
-	elseif done then
-		widgets.reward_row(box, rw, bx, 38, 24)
-		ui.btn(box, "btn_gold", bx, -14, 160, 64, i18n.t("CLAIM"), 22, function()
-			local reward = progress.claim_quest(idx)
-			if reward then
-				audio.play("quest")
-				app.open_popup("reward", { reward = reward, title = i18n.t("QUEST_DONE") })
-			end
-		end, { pulse = true })
-	else
-		widgets.reward_row(box, rw, bx, 0, 34)
-	end
-	return h
+	widgets.task_row(C, 0, y, w, ROW_H, {
+		icon = QUEST_ICON[def.stat] or "icon_quest", title = i18n.t("Q_" .. q.id, { n = q.target }), value = q.prog, target = q.target,
+		reward = { gold = q.gold, diamonds = q.diamonds }, done = quests.is_done(q), claimed = q.claimed, id = "quest" .. idx,
+		on_claim = function() claimed_popup(app, progress.claim_quest(idx), i18n.t("QUEST_DONE")) end,
+	})
+end
+
+local function weekly_row(app, C, idx, q, y, w)
+	local def = goals.WEEKLY_BY_ID[q.id]
+	widgets.task_row(C, 0, y, w, ROW_H, {
+		icon = def.icon, title = i18n.t(def.key, { n = def.target }), value = q.prog, target = def.target,
+		reward = { diamonds = goals.WEEKLY_DIAMONDS }, done = goals.weekly_ready(q), claimed = q.claimed, id = "weekly" .. idx,
+		on_claim = function() claimed_popup(app, progress.claim_weekly(idx), i18n.t("QUEST_DONE")) end,
+	})
+end
+
+local function achievement_row(app, C, a, s, y, w)
+	local last = #a.targets
+	widgets.task_row(C, 0, y, w, ROW_H, {
+		icon = a.icon, title = i18n.t(a.key, { n = s.target or a.targets[last] }) .. "  " .. math.min(s.tier, last) .. "/" .. last,
+		value = s.value, target = s.target or a.targets[last], reward = { diamonds = goals.REWARD[math.min(s.tier, last)] },
+		done = s.ready, claimed = s.done, id = "ach_" .. a.id,
+		on_claim = function() claimed_popup(app, progress.claim_achievement(a.id), i18n.t("ACH_DONE")) end,
+	})
 end
 
 function M.build(app, parent, R, hub_st)
 	local d = progress.data
 	local land = app.orient == "landscape"
 	local w = math.min(R.w, land and 1100 or 720)
-	local sc = ui.scroll(parent, R.cx, R.cy, R.w, R.h)
+	local sc = ui.scroll(parent, R.cx, R.cy, R.w, R.h, "quests")
 	local C = sc.content
 	local y = -10
 
@@ -108,13 +116,11 @@ function M.build(app, parent, R, hub_st)
 	hub_st.timers[#hub_st.timers + 1] = { node = tl, fn = function() return i18n.fmt_time(quests.seconds_to_reset()) end }
 	y = y - 34
 	for i, q in ipairs(d.daily and d.daily.quests or {}) do
-		local h = 128
-		quest_row(app, C, i, q, y - h / 2, w)
-		y = y - h - 12
+		quest_row(app, C, i, q, y - ROW_H / 2, w)
+		y = y - ROW_H - 10
 	end
 
 	-- All-done bonus
-	local all = quests.all_claimed(d)
 	local bonus_ready = quests.bonus_ready(d)
 	local claimed = d.daily and d.daily.bonus_claimed
 	local bh = 120
@@ -136,7 +142,18 @@ function M.build(app, parent, R, hub_st)
 		ui.box(box, "icon_lock", w / 2 - 94, 0, 44, 44)
 	end
 	y = y - bh - 30
-	if all then y = y end
+
+	-- Weekly quests
+	y = y - 26
+	local wk = widgets.section(C, i18n.t("WEEKLY_TITLE"), 0, y, w, "icon_calendar")
+	local wt = ui.text(wk, i18n.fmt_long(season.week_ends_in(quests.now())), w / 2 - 90, 2, 18, ui.DIM)
+	hub_st.timers[#hub_st.timers + 1] = { node = wt, fn = function() return i18n.fmt_long(season.week_ends_in(quests.now())) end }
+	y = y - 34
+	for i, q in ipairs(d.weekly and d.weekly.quests or {}) do
+		weekly_row(app, C, i, q, y - ROW_H / 2, w)
+		y = y - ROW_H - 10
+	end
+	y = y - 14
 
 	-- Trophy road teaser
 	y = y - 26
@@ -156,7 +173,23 @@ function M.build(app, parent, R, hub_st)
 		ui.label(rb, i18n.t("ROAD_DONE"), 0, 0, 22, ui.GOLD, w - 40)
 	end
 	ui.button(rb, function() app.open_popup("road") end)
-	y = y - rh - 30
+	y = y - rh - 24
+
+	-- Achievements: ready ones first, finished ones last
+	y = y - 26
+	widgets.section(C, i18n.t("ACH_TITLE"), 0, y, w, "icon_star")
+	y = y - 34
+	local list = {}
+	for i, a in ipairs(goals.ACHIEVEMENTS) do
+		local s = goals.ach_state(d, a.id)
+		list[i] = { a = a, s = s, order = (s.ready and 0 or s.done and 200 or 100) + i }
+	end
+	table.sort(list, function(p, q) return p.order < q.order end)
+	for _, it in ipairs(list) do
+		achievement_row(app, C, it.a, it.s, y - ROW_H / 2, w)
+		y = y - ROW_H - 10
+	end
+	y = y - 20
 	sc.set_height(-y + 20)
 end
 
