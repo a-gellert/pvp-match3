@@ -1,5 +1,5 @@
 ## Название
-Gem Vanguard: Kristal Savaşı
+Gem Vanguard
 
 ## Коротко
 Takımını kur, kristal gruplarını patlat, 60 aşamayı geç
@@ -12,7 +12,7 @@ Sen ve düşman aynı tahtada sırayla oynarsınız. Aynı renkteki bir kristal 
 
 5 kristallik grup çizgi, 7 kristallik grup bomba, 9 kristallik grup prizma bırakır. Her takım bir yetenek doldurur: yakma, zehir, dondurma, kalkan kırma.
 
-Seferde 60 aşama ve 10 patron var. Sonra kahraman modu ve katları bitmeyen Uçurum açılır. Her gün yeni bir patron ve beş savaşlık bir koşu seni bekler, arenada ise altı lig var.
+Seferde 60 aşama ve 10 patron var. İlk patronu yenince kahraman modu, ikincisini yenince katları bitmeyen Uçurum açılır. Her gün yeni bir patron ve beş savaşlık bir koşu seni bekler, arenada ise altı lig var.
 
 Toplam 21 takım var. Kartları sandıklardan çıkar ve olasılıklar açmadan önce görünür. Sandıklar beklemeden açılır. Enerji yok, istediğin kadar oyna. Bir aşamayı üst üste kaybedersen düşman zayıflar.
 

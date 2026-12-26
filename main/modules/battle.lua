@@ -44,6 +44,9 @@ local function build_fighter_squads(slot_defs, syn, mods)
 	return out
 end
 
+-- Blocks a boss hits every turn, shown in the stage window.
+function M.boss_mod_blocks(level) return 1 + (level or 1) end
+
 function M.new(opts)
 	local r = rng.new(opts.seed or 42)
 	local b = board.new(r, opts.board_cfg)
@@ -68,7 +71,7 @@ function M.new(opts)
 		board = b,
 		board_cfg = opts.board_cfg,
 		boss_mod = opts.boss_mod,
-		boss_mod_n = 1 + (opts.boss_mod_level or 1), -- blocks hit by the boss each turn
+		boss_mod_n = M.boss_mod_blocks(opts.boss_mod_level),
 		arena = opts.arena or "arena_bg",
 		mode = opts.mode or "campaign",
 		stage_id = opts.stage_id or 1,
@@ -87,8 +90,8 @@ function M.new(opts)
 		-- Player-side stats for quests / results screen
 		stats = {
 			gems = { red = 0, yellow = 0, purple = 0, green = 0, blue = 0 },
-			max_combo = 0,
-			combos = 0,
+			best_blast = 0, -- most gems removed by one move
+			combos = 0,     -- moves that removed config.BIG_BLAST gems and more
 			skills = 0,
 			specials = 0,
 			damage = 0,
@@ -182,14 +185,16 @@ local function track_steps(s, who, steps)
 	if who ~= "player" then return end
 	local st = s.stats
 	st.moves = st.moves + 1
+	local size = 0
 	for _, step in ipairs(steps) do
+		size = size + #(step.cleared or {}) + #(step.specials or {})
 		for col, cnt in pairs(step.counts) do
 			if st.gems[col] then st.gems[col] = st.gems[col] + cnt end
 		end
 		st.specials = st.specials + #(step.specials or {})
-		if step.cascade > st.max_combo then st.max_combo = step.cascade end
 	end
-	if #steps >= 2 then st.combos = st.combos + 1 end
+	st.best_blast = math.max(st.best_blast, size)
+	if size >= config.BIG_BLAST then st.combos = st.combos + 1 end
 end
 
 local function fury_mult(s)

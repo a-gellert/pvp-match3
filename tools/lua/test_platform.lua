@@ -23,7 +23,7 @@ local config = require "main.modules.config"
 
 local P -- the portal
 local function portal()
-	P = { log = {}, on = {}, cloud = nil, owned = {}, read = "ok", pay = "ok" }
+	P = { log = {}, on = {}, cloud = nil, owned = {}, read = "ok", write = "ok", pay = "ok" }
 	local function add(x) P.log[#P.log + 1] = x end
 	local function listen(_, name, fn) P.on[name] = fn end
 	local function yes() return true end
@@ -45,7 +45,12 @@ local function portal()
 			get = function(_, ok, bad)
 				if P.read == "ok" then ok(nil, { progress = P.cloud }) elseif P.read == "fail" then bad(nil, "net") end
 			end,
-			set = function(t, ok) P.cloud = mock.copy(t.progress); add("cloud"); ok() end,
+			set = function(t, ok, bad)
+				if P.write == "fail" then add("cloud!"); bad(nil, "net"); return end
+				local copy = mock.copy(t.progress)
+				local function stored() P.cloud = copy; add("cloud"); ok() end
+				if P.write == "slow" then P.answer = stored else stored() end
+			end,
 		},
 		payments = {
 			is_supported = yes,
@@ -218,6 +223,58 @@ test("buy: grant, save, then consume", function()
 	iap.buy("gems_s", function(s) got = s end)
 	eq(got, "ok"); eq(progress.data.diamonds, dia + 100); eq(#P.owned, 0); eq(P.cloud.diamonds, dia + 100)
 	assert(index("cloud") < index("consume:gems_s"))
+end)
+
+test("buy: not consumed until the cloud has the purchase", function()
+	boot(); iap.load_catalog(); P.write = "fail"
+	local dia, got = progress.data.diamonds, nil
+	iap.buy("gems_s", function(s) got = s end)
+	eq(got, "ok"); eq(progress.data.diamonds, dia + 100); eq(logged("consume:gems_s"), 0); eq(#P.owned, 1)
+	save.update(6); eq(logged("consume:gems_s"), 0) -- still no network
+	P.write = "ok"; save.update(6); eq(logged("consume:gems_s"), 1); eq(P.cloud.diamonds, dia + 100)
+end)
+
+test("buy: a write that left before the purchase does not confirm it", function()
+	boot(); iap.load_catalog(); P.write = "slow"
+	progress.save(); save.flush()
+	local early = P.answer
+	iap.buy("gems_s", function() end)
+	early(); eq(logged("consume:gems_s"), 0)
+	P.answer(); eq(logged("consume:gems_s"), 1)
+end)
+
+test("buy: no cloud, the page is closed: paid once here and on another device", function()
+	boot(); iap.load_catalog(); progress.save(); save.flush(); P.write = "fail"
+	local dia, ids = progress.data.diamonds, nil
+	iap.buy("gems_s", function() end)
+	local device = mock.copy(mock.store)
+	-- this device: the local copy already has the diamonds
+	save._reset(); iap._reset(); P.write = "ok"
+	progress.load((boot())); iap.load_catalog(); eq(progress.data.diamonds, dia + 100)
+	local receipt = mock.copy(P.owned)
+	iap.restore(function(r) ids = r end); eq(#ids, 0); eq(progress.data.diamonds, dia + 100); eq(#P.owned, 0); eq(P.cloud.diamonds, dia + 100)
+	-- another device: the cloud knows nothing, the receipt is still there
+	mock.store = {}; P.owned = receipt; P.cloud.diamonds, P.cloud.iap_tokens = dia, {}
+	save._reset(); iap._reset(); progress.load((boot())); iap.load_catalog()
+	iap.restore(function(r) ids = r end); eq(#ids, 1); eq(progress.data.diamonds, dia + 100); eq(#P.owned, 0)
+	mock.store = device
+end)
+
+test("buy: a second tap while the payment window is open is ignored", function()
+	boot(); iap.load_catalog(); P.pay = "lost"
+	iap.buy("gems_s", function() end)
+	local got; iap.buy("gems_s", function(s) got = s end); eq(got, "busy"); eq(logged("pay:gems_s"), 1)
+end)
+
+test("clock: the device time does not move it", function()
+	local perf, server = 5000, nil
+	html5 = { run = function() return server and "s" .. server or "p" .. perf end }
+	local real, shift = os.time, 0
+	os.time = function(t) return t and real(t) or real() + shift end
+	local a = platform.clock()
+	shift, perf = 7 * 86400, perf + 60000; platform.tick(); eq(platform.clock(), a + 60)
+	server = 1.8e12; platform.tick(); eq(platform.clock(), 1.8e9)
+	html5, os.time = nil, real
 end)
 
 test("buy: cancel gives nothing and does not block the next try", function()

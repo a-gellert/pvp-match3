@@ -118,11 +118,12 @@ function M.build(app, parent, R, hub_st)
 		local ic = ui.icon(box, "icon_diamond", 0, 40, 84)
 		if left > 0 then ui.bob(ic, 5, 0.6) end
 		ui.text(box, "+" .. config.AD_DIAMONDS, 0, -18, 28, ui.DIAMOND)
-		ui.label(box, i18n.t("ADS_LEFT", { n = left }), 0, -46, 15, ui.DIM, tw - 16)
-		if platform.rewarded_supported() then
-			ui.btn(box, left > 0 and "btn_purple" or "btn_dark", 0, -82, tw - 20, 52, i18n.t("WATCH"), 20, function()
-				if progress.ad_diamonds_left() <= 0 then return fail(app, "ADS_DONE") end
-				app.reward_diamonds()
+		if left > 0 then ui.label(box, i18n.t("ADS_LEFT", { n = left }), 0, -46, 15, ui.DIM, tw - 16) end
+		if left <= 0 then
+			ui.label(box, i18n.t("ADS_DONE"), 0, -74, 16, ui.BONE, tw - 16, { lines = 3 })
+		elseif platform.rewarded_supported() then
+			ui.btn(box, "btn_purple", 0, -82, tw - 20, 52, i18n.t("WATCH"), 20, function()
+				if progress.ad_diamonds_left() > 0 then app.reward_diamonds() end
 			end, { icon = "icon_ad", icon_size = 28, id = "ad_diamonds" })
 		else
 			ui.label(box, i18n.t("ADS_NONE"), 0, -82, 15, ui.DIM, tw - 16, { lines = 2 })

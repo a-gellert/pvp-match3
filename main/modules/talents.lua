@@ -7,7 +7,7 @@ M.BRANCHES = { "attack", "defence", "tactics" }
 M.LIST = {
 	{ id = "might",   branch = "attack",  icon = "icon_sword",   per = 0.02, max = 10, req = 0,  fmt = "pct" },
 	{ id = "focus",   branch = "attack",  icon = "icon_star",    per = 0.03, max = 10, req = 0,  fmt = "pct" },
-	{ id = "keen",    branch = "attack",  icon = "icon_burn",    per = 0.02, max = 5,  req = 8,  fmt = "pct" },
+	{ id = "keen",    branch = "attack",  icon = "icon_burn",    per = 0.06, max = 5,  req = 8,  fmt = "pct" },
 	{ id = "breaker", branch = "attack",  icon = "icon_pvp",     per = 0.06, max = 5,  req = 14, fmt = "pct" },
 	{ id = "vigor",   branch = "defence", icon = "icon_heart",   per = 0.02, max = 10, req = 0,  fmt = "pct" },
 	{ id = "wall",    branch = "defence", icon = "icon_shield",  per = 0.04, max = 10, req = 0,  fmt = "pct" },

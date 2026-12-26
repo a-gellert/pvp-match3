@@ -1,5 +1,5 @@
 -- Plays whole weeks by the real rules: progress.lua, quests, chests, upgrades and real fights.
---   luajit tools/lua/economy.lua [days] [archetype]
+--   luajit tools/lua/economy.lua [days] [archetype] [seed]
 -- Archetypes: casual (5 fights a day), regular (14), grinder (35), payer (regular + purchases)
 dofile("tools/lua/mock.lua")
 local config = require "main.modules.config"
@@ -26,7 +26,8 @@ local SEED = 1
 
 -- start of a season, noon UTC: every run sees the same calendar
 local START = season.EPOCH + season.FIRST * season.LENGTH + 43200
-local function set_day(day, hour) quests.time_offset = START + (day - 1) * 86400 + (hour or 0) * 3600 - os.time() end
+quests.clock = function() return START end -- the real clock would change chest rolls from run to run
+local function set_day(day, hour) quests.time_offset = (day - 1) * 86400 + (hour or 0) * 3600 end
 
 local function value(id)
 	local c, s = progress.data.cards[id], squads.get(id)
@@ -117,8 +118,8 @@ function M.day(P, day, log)
 				elseif f.step >= config.SURVIVAL.battles then progress.survival_finish(); count("gauntlet", true)
 				else
 					progress.survival_step_done(s.player.hp)
-					local r = progress.propose_relics(3)
-					if r[1] then progress.add_survival_relic(r[1]) end
+					progress.offer_relics()
+					progress.pick_relic((progress.relics_offered() or {})[1])
 				end
 			end
 		elseif camp_fails < 2 and not progress.campaign_done() then
@@ -150,10 +151,10 @@ function M.day(P, day, log)
 	end
 end
 
-function M.run(name, days, on_day)
+function M.run(name, days, on_day, seed)
 	local P = M.TYPES[name]
 	set_day(1)
-	SEED = 1
+	SEED = (seed or 0) * 100003 + 1
 	progress.load(nil)
 	local log = { reach = {} }
 	for day = 1, days do
@@ -194,7 +195,7 @@ if arg and arg[0] and arg[0]:find("economy") then
 					day, d.max_stage_unlocked - 1, #d.heroic, d.abyss, table.concat(lv, "/"), d.max_moves, d.commander_lvl, progress.hero_hp(),
 					progress.player_tier(), d.gold, d.diamonds, d.prestige, season.tier(d.pass.xp), progress.total_stars()))
 			end
-		end)
+		end, tonumber(arg[3]))
 		local w = {}
 		for _, k in ipairs({ "stage", "boss", "heroic", "abyss", "arena", "trial", "gauntlet" }) do
 			if log[k] then w[#w + 1] = string.format("%s %d%% of %d", k, log[k][1] * 100 / log[k][2] + 0.5, log[k][2]) end

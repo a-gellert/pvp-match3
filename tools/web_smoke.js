@@ -9,6 +9,7 @@
 //   save='{...}' или @файл.json (сохранение в облаке)  paid=<id оплаченных, но не выданных покупок>  dpr=1
 // Шаги: ready - дождаться игры | wait:<с> | until:<js>,<с> - ждать условия | shot:<имя> | tap:<кнопка из window.__game.buttons>
 //   click:<x>,<y> | hold:<x>,<y>,<мс> | drag:<x1>,<y1>,<x2>,<y2> | key:<клавиша> | size:<w>,<h> | hide | show | fps | prof:<мс> | reload
+//   taps:<кнопка>,<раз>,<мс> - быстрые нажатия подряд в одно место
 //   monkey:<с>,<зерно> - случайные нажатия, ищет падения | expect:<js> - ошибка, если не истина | js:<выражение> - напечатать | play:<с> - играть ходами до конца боя
 // SMOKE_SOFT=1 - программная отрисовка (машина без видеокарты), SMOKE_VERBOSE=1 - весь журнал браузера.
 // Сообщения площадке собраны в window.__log. Код выхода 1 - были ошибки.
@@ -208,6 +209,14 @@ srv.listen(PORT, '127.0.0.1', async () => {
         const v = await evalJs(arg);
         if (!v) await fail('expect ' + arg + ' => ' + JSON.stringify(v));
       } else if (cmd === 'js') console.log('  js', arg.slice(0, 80), '=>', JSON.stringify(await evalJs(arg)));
+      else if (cmd === 'taps') {
+        const [id, k, ms] = arg.split(',');
+        await until(`((window.__game || {}).buttons || []).some(function (b) { return b.id === '${id}'; })`, 6);
+        const b = await button(id);
+        if (!b) { await fail('нет кнопки ' + id); break; }
+        const p = at(b, b.x, b.y);
+        for (let j = 0; j < Number(k); j++) { await mouse('mouseMoved', ...p); await mouse('mousePressed', ...p); await frames(2); await mouse('mouseReleased', ...p); await sleep(Number(ms)); }
+      }
       else if (cmd === 'tap') {
         let b = null; // кнопка может появиться не сразу: анимация, смена экрана
         for (let k = 0; k < 60 && !b; k++) { if (k) await sleep(100); b = await button(arg); }

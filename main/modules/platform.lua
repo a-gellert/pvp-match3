@@ -157,7 +157,29 @@ function M.language()
 	return ok and type(code) == "string" and code ~= "" and code or nil
 end
 
--- on_done(seconds to add to the device clock)
+-- Seconds that moving the device clock does not change: the server clock of the Yandex SDK (Bridge asks it
+-- once and then adds the device time) or the browser's own counter since the page was opened.
+-- Read at most once a frame: tick() is called by the app every update.
+local CLOCK_JS = "(function(){var p=window.bridge&&bridge.platform,s=p&&p.sdk;"
+	.. "return s&&s.serverTime?'s'+s.serverTime():'p'+performance.now()})()"
+local clock = {}
+function M.tick() clock.now = nil end
+function M.clock()
+	if not rawget(_G, "html5") then return os.time() end
+	if not clock.now then
+		local ok, v = pcall(html5.run, CLOCK_JS)
+		local kind, ms = tostring(ok and v or ""):match("^(%a)([%d%.]+)$")
+		local sec = math.floor((tonumber(ms) or 0) / 1000)
+		if kind == "s" and sec > 1e9 then clock.now = sec
+		elseif kind == "p" then
+			clock.base = clock.base or os.time() - sec
+			clock.now = clock.base + sec
+		else return os.time() end
+	end
+	return clock.now
+end
+
+-- on_done(seconds to add to M.clock())
 function M.sync_time(on_done)
 	local called = false
 	local function done(offset)
@@ -168,7 +190,7 @@ function M.sync_time(on_done)
 	local ok = bridge.call("platform", "get_server_time", function(_, t)
 		t = tonumber(t)
 		if t and t > 1e11 then t = t / 1000 end -- milliseconds
-		done(t and math.floor(t - os.time() + 0.5) or 0)
+		done(t and math.floor(t - M.clock() + 0.5) or 0)
 	end, function() done(0) end)
 	if not ok then done(0) end
 	if timer then timer.delay(4, false, function() done(0) end) end

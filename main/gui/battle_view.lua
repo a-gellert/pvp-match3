@@ -12,6 +12,7 @@ local campaign = require "main.modules.campaign"
 local i18n = require "main.modules.i18n"
 local audio = require "main.modules.audio"
 local loader = require "main.modules.loader"
+local platform = require "main.modules.platform"
 local progress = require "main.modules.progress"
 
 local M = {}
@@ -516,8 +517,10 @@ function M.refresh_hud()
 		if cnt > 0 then
 			local bg = ui.box(st.hud, "badge_dot", p.x + p.w / 2 - 12, p.y + p.h / 2 - 8, 34, 34, ui.hex("#2b6bd6"))
 			ui.text(bg, tostring(cnt), 0, 1, 20, ui.WHITE)
-		else
-			ui.box(st.hud, "icon_ad", p.x + p.w / 2 - 14, p.y + p.h / 2 - 8, 30, 24)
+		elseif platform.rewarded_supported() then -- what a tap does: a video, one booster
+			local tag = ui.slice(st.hud, "btn_purple", p.x + p.w / 2 - 30, p.y + p.h / 2 - 6, 74, 34, ui.WHITE, 12)
+			ui.box(tag, "icon_ad", -16, 1, 28, 22)
+			ui.text(tag, "+1", 17, 2, 19, ui.WHITE)
 		end
 	end
 	if st.hammer_mode then
@@ -606,7 +609,7 @@ local function show_tutorial()
 	-- Over the stage title in the top bar: never covers squads, bars or gems
 	local pw = math.min(st.arena_w - 250, 640)
 	local pill = ui.slice(st.tut_node, "btn_gold", st.arena_cx, st.top_y - 2, pw, 80, ui.WHITE, 18)
-	ui.label(pill, i18n.t(key), 0, 3, 21, ui.INK, pw - 26, { lines = 2, plain = true, outline = V4(1, 0.9, 0.6, 0) })
+	ui.label(pill, i18n.t(key), 0, 3, 21, ui.INK, pw - 26, { lines = 2, plain = true })
 	ui.pulse(pill, 1.03, 0.55)
 
 	-- Step 1 FTUE guardrail: dim board and emphasize swipe right over the board
@@ -1826,6 +1829,7 @@ function M.process()
 	local evs = s.events
 	if #evs == 0 then return end
 	s.events = {}
+	st.app.fight_changed()
 	-- Enemy turns animate faster: every dur() inside this sequence (including the
 	-- callbacks scheduled below) reads the flag until the board unlocks again.
 	st.ai_fast = (evs[1] and evs[1].who == "enemy") or nil

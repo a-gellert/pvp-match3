@@ -1,5 +1,5 @@
 ## Название
-Gem Vanguard: Puzzle RPG
+Gem Vanguard
 
 ## Коротко
 Build a squad, blast gem groups and beat 60 stages
@@ -12,7 +12,7 @@ You and the enemy take turns on the same board. Tap a group of gems of one colou
 
 A group of 5 gems leaves a line gem, 7 a bomb, 9 a prism. Every squad charges a skill: burn, poison, freeze, break the shield.
 
-The campaign has 60 stages and 10 bosses. After them come the heroic mode and the Abyss, where the floors never end. Every day brings a new boss and a five-fight run with relics, and the arena has six leagues to climb.
+The campaign has 60 stages and 10 bosses. Beat the first boss to open the heroic mode and the second one to open the Abyss, where the floors never end. Every day brings a new boss and a five-fight run with relics, and the arena has six leagues to climb.
 
 There are 21 squads. Their cards come from chests, and the odds are shown before you open one. Chests open at once, with no timers. There is no energy: play as long as you like. Lose a stage several times in a row and the enemy gets weaker.
 

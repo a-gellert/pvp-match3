@@ -45,7 +45,7 @@ no_auto_input = 1
 
 [project]
 title = GemVanguard
-version = 2.0.0
+version = 2.0.1
 bundle_resources = /bundle_res
 dependencies#0 = https://github.com/playgama/bridge-defold/archive/refs/tags/v2.5.0.zip
 dependencies#1 = https://github.com/Insality/defold-event/archive/refs/tags/21.zip

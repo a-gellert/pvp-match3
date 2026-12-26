@@ -4,6 +4,7 @@
 // Поведение меняют флаги window.__f (ключ --f=adFail,cloudFail,...):
 //   adFail      видео закрывают раньше награды        noAds    реклама не поддерживается
 //   cloudFail   облако не читается                    noPay    покупок нет
+//   writeFail   облако читается, но не пишется (сценарий может снять флаг: window.__f.writeFail=0)
 //   buyCancel   игрок закрывает окно оплаты           guest    игрок не вошёл в аккаунт
 //   plain       без подстановок: только журнал сообщений
 function __spy() {
@@ -64,7 +65,7 @@ function __spy() {
         return Promise.resolve(keys.map(function (k) { return (window.__cloud || {})[k] || null; }));
       },
       set: function (keys, values) {
-        if (F.cloudFail) { log.push('cloud:write!'); return Promise.reject(new Error('no network')); }
+        if (F.cloudFail || F.writeFail) { log.push('cloud:write!'); return Promise.reject(new Error('no network')); }
         window.__cloud = window.__cloud || {};
         keys.forEach(function (k, i) { window.__cloud[k] = JSON.parse(JSON.stringify(values[i])); });
         log.push('cloud:save');

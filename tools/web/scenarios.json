@@ -343,6 +343,208 @@
   "steps": "ready;wait:1.5;expect:window.__game.screen===\"battle\";expect:window.__game.stage===1"
  },
  {
+  "name": "buy_no_cloud",
+  "steps": "ready;wait:1;js:window.__d=window.__game.diamonds;tap:buy_gems_s;until:window.__game.popup===\"purchase\",8;wait:7;expect:window.__game.diamonds===window.__d+100;expect:window.__owned.length===1;expect:window.__log.indexOf(\"consume:gems_s\")<0;js:window.__f.writeFail=0;until:window.__owned.length===0,12;expect:window.__cloud.progress.diamonds===window.__d+100",
+  "screen": "shop",
+  "f": "writeFail"
+ },
+ {
+  "name": "buy_twice",
+  "steps": "ready;wait:1;js:window.__d=window.__game.diamonds;taps:buy_starter,2,30;wait:0.3;shot:buy_twice;wait:1.8;expect:window.__game.diamonds===window.__d+250;expect:window.__log.filter(function(x){return x===\"buy:starter\"}).length===1",
+  "screen": "shop"
+ },
+ {
+  "name": "shop_no_videos",
+  "save": {
+   "version": 4,
+   "gold": 1000,
+   "diamonds": 100,
+   "prestige": 290,
+   "max_prestige": 290,
+   "max_moves": 7,
+   "commander_lvl": 70,
+   "max_stage_unlocked": 7,
+   "onboarding_done": true,
+   "onboarding_step": 2,
+   "slots": {
+    "red": "red_drake",
+    "yellow": "yellow_thunder",
+    "purple": "purple_reaper"
+   },
+   "cards": {
+    "red_drake": {
+     "unlocked": true,
+     "level": 10,
+     "count": 50
+    },
+    "yellow_thunder": {
+     "unlocked": true,
+     "level": 10,
+     "count": 50
+    },
+    "purple_reaper": {
+     "unlocked": true,
+     "level": 10,
+     "count": 50
+    }
+   },
+   "stats": {
+    "battles": 6,
+    "wins": 6,
+    "pvp_wins": 0,
+    "chests": 0,
+    "chests_earned": 0,
+    "upgrades": 10
+   },
+   "rev": 5
+  },
+  "steps": "ready;wait:1;tap:tab_shop;wait:0.6;tap:ad_diamonds;wait:3;tap:ad_diamonds;wait:3;tap:ad_diamonds;wait:3;expect:!window.__game.buttons.some(function(b){return b.id===\"ad_diamonds\"});shot:shop_no_videos"
+ },
+ {
+  "name": "arena_win_reload",
+  "steps": "ready;until:window.__game.battle&&window.__game.battle.status===\"win\",15;reload;ready;wait:1.5;expect:window.__game.popup!==\"abandoned\";expect:window.__game.prestige>290;expect:window.__game.wins===13",
+  "screen": "pvp_last",
+  "cfg": "pvp.autoplay=1"
+ },
+ {
+  "name": "pause_after_win",
+  "screen": "pvp_last",
+  "cfg": "pvp.autoplay=1",
+  "steps": "ready;until:window.__game.battle&&window.__game.battle.status===\"win\",15;taps:pause,2,120;expect:window.__game.popup!==\"pause\";until:window.__game.popup===\"win\",8;expect:window.__game.prestige>290;expect:window.__game.wins===13"
+ },
+ {
+  "name": "league_after_win",
+  "steps": "ready;until:window.__game.popup===\"win\",20;shot:arena_win;tap:to_hub;until:window.__game.popup===\"league\",5;shot:league_after_win",
+  "screen": "pvp_last",
+  "cfg": "pvp.autoplay=1"
+ },
+ {
+  "name": "clock_jump",
+  "screen": "late",
+  "steps": "ready;wait:1.5;js:window.__day=window.__game.day;js:(function(){window.__n=Date.now,Date.now=function(){return window.__n()+3*86400000}})();wait:2.5;expect:window.__game.day===window.__day;expect:window.__game.popup===\"\""
+ },
+ {
+  "name": "damaged_save",
+  "save": {
+   "version": 4,
+   "gold": 5000,
+   "diamonds": 500,
+   "prestige": 100,
+   "max_prestige": 500,
+   "max_moves": "abc",
+   "commander_lvl": 60,
+   "max_stage_unlocked": 10,
+   "onboarding_done": true,
+   "onboarding_step": 2,
+   "slots": {
+    "red": "red_drake",
+    "yellow": "yellow_thunder",
+    "purple": "purple_reaper"
+   },
+   "cards": {
+    "red_drake": {
+     "unlocked": true,
+     "level": 10,
+     "count": 100
+    },
+    "yellow_thunder": {
+     "unlocked": true,
+     "level": 10,
+     "count": 100
+    },
+    "purple_reaper": {
+     "unlocked": true,
+     "level": 10,
+     "count": 100
+    }
+   },
+   "talents": {
+    "might": "9"
+   },
+   "stats": {
+    "battles": 20,
+    "wins": 15,
+    "pvp_wins": 3,
+    "chests": 10,
+    "chests_earned": 10,
+    "upgrades": 25
+   },
+   "login": [
+    1
+   ],
+   "rev": 5,
+   "stars": 7,
+   "daily": "x",
+   "weekly": {
+    "week": 1,
+    "quests": "y"
+   },
+   "survival": {
+    "active": true
+   },
+   "pass": {
+    "season": "z"
+   }
+  },
+  "steps": "ready;wait:1.5;expect:window.__game.screen!==\"battle\"||window.__game.stage>=1;expect:window.__game.gold===5000;tap:tab_cards;wait:0.6;wait:0.6;tap:tab_tower;wait:0.6;tap:tab_shop;wait:0.6;expect:window.__game.tab===\"shop\""
+ },
+ {
+  "name": "run_reload",
+  "steps": "ready;until:window.__game.popup===\"relic\",20;shot:run_relic;js:window.__game.run.hp;expect:window.__game.run.step===2;reload;ready;wait:1;expect:window.__game.run.step===2;tap:tab_tower;wait:0.8;tap:gauntlet;until:window.__game.popup===\"relic\",5;tap:relic1;until:window.__game.screen===\"battle\",5;expect:window.__game.run.relics===1",
+  "screen": "survival_last",
+  "cfg": "pvp.autoplay=1"
+ },
+ {
+  "name": "cards_hint",
+  "screen": "hub_early",
+  "steps": "ready;wait:1;tap:tab_cards;wait:1;shot:cards_hint"
+ },
+ {
+  "name": "booster_video",
+  "steps": "ready;wait:1;tap:battle;until:window.__game.screen===\"battle\",5;wait:1.2;shot:booster_video",
+  "save": {
+   "version": 4,
+   "rev": 5,
+   "onboarding_done": true,
+   "max_stage_unlocked": 8,
+   "stats": {
+    "battles": 9,
+    "wins": 9
+   },
+   "boosters": {
+    "shuffle": 0,
+    "hammer": 0,
+    "extra_move": 0
+   },
+   "onboarding_step": 2,
+   "cards": {},
+   "slots": {}
+  }
+ },
+ {
+  "name": "booster_no_ads",
+  "f": "noAds",
+  "steps": "ready;wait:1;tap:battle;until:window.__game.screen===\"battle\",5;wait:1.2;shot:booster_no_ads",
+  "save": {
+   "version": 4,
+   "rev": 5,
+   "onboarding_done": true,
+   "max_stage_unlocked": 8,
+   "stats": {
+    "battles": 9,
+    "wins": 9
+   },
+   "boosters": {
+    "shuffle": 0,
+    "hammer": 0,
+    "extra_move": 0
+   },
+   "onboarding_step": 2,
+   "cards": {},
+   "slots": {}
+  }
+ },
+ {
   "name": "monkey_new",
   "steps": "ready;monkey:45,7",
   "cfg": "pvp.autoplay=1"

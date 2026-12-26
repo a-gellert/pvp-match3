@@ -16,6 +16,16 @@ fs.rmSync(path.join(app, '.gitattributes'), { force: true });
 for (const f of ['icon.png', 'emblem.png']) fs.copyFileSync(path.join(ROOT, 'web', f), path.join(app, f));
 
 const bad = [];
+// Yandex: setData() without flush answers "queued", not "stored". The game consumes a purchase after that
+// answer (main/modules/iap.lua), so it has to mean that the server has the save.
+const bridgeJs = path.join(app, 'playgama-bridge.js');
+if (fs.existsSync(bridgeJs)) {
+  let n = 0;
+  const src = fs.readFileSync(bridgeJs, 'utf8').replace(/(await this\.#\w+\.setData\()(\w+)\)/g, (_, a, b) => (n++, `${a}${b},!0)`));
+  const done = (src.match(/await this\.#\w+\.setData\(\w+,!0\)/g) || []).length;
+  if (done !== 2) bad.push(`playgama-bridge.js has changed: setData with flush found ${done} times instead of 2`);
+  if (n) fs.writeFileSync(bridgeJs, src);
+}
 let bytes = 0;
 (function walk(dir) {
   for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
