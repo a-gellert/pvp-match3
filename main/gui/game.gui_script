@@ -147,6 +147,7 @@ function app.show_hub(tab)
 	app.pending_win = nil
 	app.screen = "hub"
 	app.session = nil
+	app.battle_input = false
 	app.tab = tab or app.tab or "home"
 	progress.tick_day()
 	app.rebuild(true)
@@ -195,6 +196,12 @@ function app.hub_entered()
 	app.after_boss = nil
 end
 
+-- Event name for portal analytics: campaign_<stage>, pvp, trial, survival or abyss.
+local function fight_event(f)
+	if f.mode == "campaign" then return "campaign_" .. tostring(f.stage_id) end
+	return f.mode
+end
+
 -- f: see main/modules/fights.lua
 function app.start_fight(f, skip_ad)
 	local d = progress.data
@@ -202,6 +209,8 @@ function app.start_fight(f, skip_ad)
 		app.last_fight = f
 		app.session = battle.new(fights.battle_opts(f, os.time() + (d.stats.battles or 0) * 131))
 		app.screen = "battle"
+		app.battle_input = false -- gameplay marks wait for the first move in this fight
+		app.battle_measured = false
 		ui.hide_toast() -- a message from the map must not cover the arena
 		app.popup = nil
 		app.queue = {}
@@ -264,6 +273,12 @@ end
 function app.on_battle_end(won)
 	local s = app.session
 	if not s then return end
+	-- A loss is measured when it becomes final (apply_pending_loss): a revived fight goes on.
+	local ev = app.last_fight and fight_event(app.last_fight)
+	if ev then
+		if won then platform.measure("battle", ev, "complete")
+		elseif s.mode == "survival" then platform.measure("battle", ev, "fail") end
+	end
 	app.boosters_changed()
 	if s.mode == "survival" then
 		if won then app.finish_survival_win() else app.finish_survival_loss() end
@@ -296,6 +311,7 @@ end
 
 function app.apply_pending_loss()
 	if app.pending_loss then
+		if app.last_fight then platform.measure("battle", fight_event(app.last_fight), "fail") end
 		progress.apply_battle_result(app.pending_loss)
 		app.pending_loss = nil
 		save.flush()
@@ -679,9 +695,18 @@ function update(self, dt)
 			app.rebuild()
 		end
 	end
-	-- Gameplay marks for the portal: a fight on screen and nothing over it.
+	-- Gameplay marks for the portal: a fight on screen, nothing over it, and the player has
+	-- already made a move in it (never on load or on the first frame of a battle).
 	local s = app.session
-	if app.screen == "battle" and not app.popup and s and s.status == "play" then platform.gameplay_start() else platform.gameplay_stop() end
+	if app.screen == "battle" and not app.popup and s and s.status == "play" and app.battle_input then
+		platform.gameplay_start()
+		if not app.battle_measured and not platform.is_frozen() then
+			app.battle_measured = true
+			if app.last_fight then platform.measure("battle", fight_event(app.last_fight), "start") end
+		end
+	else
+		platform.gameplay_stop()
+	end
 	if platform.is_frozen() then return end
 	audio.update(dt)
 	ui.update(dt)

@@ -1,0 +1,60 @@
+[
+ {
+  "name": "poki_load_marks",
+  "platform": "poki",
+  "screen": "battle",
+  "steps": "ready;wait:3;expect:window.__poki[0]==='init'&&window.__poki.includes('gameLoadingProgress:100')&&window.__poki.includes('gameLoadingFinished');expect:!window.__poki.includes('gameplayStart');expect:!window.__poki.some(function(x){return /^measure/.test(x)});js:JSON.stringify(window.__poki.filter(function(x){return !/Progress/.test(x)}));tap:boost_hammer;wait:0.6;expect:window.__poki.filter(function(x){return x==='gameplayStart'}).length===1;expect:window.__poki.includes('measure:battle/campaign_7/start');tap:pause;wait:0.6;expect:window.__poki.filter(function(x){return x==='gameplayStop'}).length===1;tap:resume;wait:0.6;expect:window.__poki.filter(function(x){return x==='gameplayStart'}).length===2;hide;wait:0.8;expect:window.__poki.filter(function(x){return x==='gameplayStop'}).length===2;show;wait:0.8;expect:window.__poki.filter(function(x){return x==='gameplayStart'}).length===3;shot:poki_marks"
+ },
+ {
+  "name": "poki_rewarded",
+  "platform": "poki",
+  "screen": "shop",
+  "steps": "ready;wait:1;expect:!window.__poki.includes('rewardedBreak');expect:!window.__game.buttons.some(function(b){return b.id.indexOf('buy_')===0});js:window.__d=window.__game.diamonds;tap:ad_diamonds;until:window.__game.diamonds===window.__d+5,6;expect:window.__poki.includes('rewardedBreak')&&window.__poki.includes('rewardedBreak:success');shot:poki_rewarded"
+ },
+ {
+  "name": "poki_rewarded_closed",
+  "platform": "poki",
+  "screen": "shop",
+  "steps": "ready;wait:1;js:window.__pokiNoReward=true;js:window.__d=window.__game.diamonds;tap:ad_diamonds;until:window.__poki.includes('rewardedBreak:error'),6;wait:0.8;expect:window.__game.diamonds===window.__d;expect:window.__poki.includes('rewardedBreak')&&window.__poki.includes('rewardedBreak:error');shot:poki_rewarded_closed"
+ },
+ {
+  "name": "poki_interstitial",
+  "platform": "poki",
+  "save": {
+   "onboarding_done": true,
+   "onboarding_step": 2,
+   "diamonds": 30,
+   "rev": 5,
+   "gold": 150,
+   "cards": {
+    "red_militia": { "unlocked": true, "level": 2, "count": 1 },
+    "yellow_archers": { "unlocked": true, "level": 1, "count": 1 },
+    "purple_cultists": { "unlocked": true, "level": 1, "count": 1 }
+   },
+   "slots": { "red": "red_militia", "yellow": "yellow_archers", "purple": "purple_cultists" },
+   "stats": { "wins": 8, "battles": 5 },
+   "max_stage_unlocked": 7
+  },
+  "steps": "ready;wait:1;expect:!window.__poki.includes('commercialBreak');expect:window.__game.tab==='home';tap:battle;until:window.__game.screen==='battle',8;expect:window.__poki.includes('gameLoadingFinished')&&window.__poki.includes('commercialBreak')&&window.__poki.includes('commercialBreak:done');expect:window.__poki.indexOf('gameLoadingFinished')<window.__poki.indexOf('commercialBreak');wait:3;expect:!window.__poki.includes('gameplayStart')&&!window.__poki.some(function(x){return /^measure/.test(x)});tap:boost_hammer;wait:0.6;expect:window.__poki.includes('gameplayStart')&&window.__poki.includes('measure:battle/campaign_7/start');expect:window.__poki.indexOf('commercialBreak')<window.__poki.indexOf('gameplayStart');js:JSON.stringify(window.__poki.filter(function(x){return !/Progress/.test(x)}));shot:poki_interstitial"
+ },
+ {
+  "name": "poki_interstitial_no_ad",
+  "platform": "poki",
+  "save": {
+   "onboarding_done": true,
+   "onboarding_step": 2,
+   "diamonds": 30,
+   "rev": 5,
+   "gold": 150,
+   "cards": {
+    "red_militia": { "unlocked": true, "level": 2, "count": 1 },
+    "yellow_archers": { "unlocked": true, "level": 1, "count": 1 },
+    "purple_cultists": { "unlocked": true, "level": 1, "count": 1 }
+   },
+   "slots": { "red": "red_militia", "yellow": "yellow_archers", "purple": "purple_cultists" },
+   "stats": { "wins": 8, "battles": 5 },
+   "max_stage_unlocked": 7
+  },
+  "steps": "ready;wait:1;js:window.__pokiNoAd=true;tap:battle;until:window.__game.screen==='battle',8;wait:0.5;expect:window.__poki.includes('commercialBreak')&&!window.__poki.includes('commercialBreak:done')&&!window.__poki.includes('gameplayStart');shot:poki_interstitial_no_ad"
+ }
+]

@@ -38,7 +38,7 @@ main/modules/locales/<code>.lua
 
 1. `progress.data.lang` — a manual choice from **Settings → Language** (persisted save).
 2. The language of the portal on the first run: `platform.language()` in `main/modules/platform.lua`
-   (Playgama Bridge, on Yandex Games it is the language of the site).
+   (on Yandex Games the Playgama Bridge language of the site; on Poki `PokiSDK.getLanguage()`, then the Bridge language).
 3. `sys.get_sys_info().language` (native builds, editor).
 4. `en`.
 

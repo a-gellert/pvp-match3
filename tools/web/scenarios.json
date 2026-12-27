@@ -238,13 +238,13 @@
  },
  {
   "name": "gameplay_marks",
-  "steps": "ready;wait:1;expect:window.__log.join().includes(\"game_ready\");expect:window.__log.filter(function(x){return x===\"gameplay_started\"}).length===1;tap:pause;wait:0.5;expect:window.__log[window.__log.length-1]===\"gameplay_stopped\";shot:pause;tap:resume;wait:0.5;expect:window.__log[window.__log.length-1]===\"gameplay_started\";js:window.__emit(\"pause_state_changed\",true);wait:0.5;expect:window.__log.filter(function(x){return x===\"gameplay_stopped\"}).length===2;js:window.__emit(\"pause_state_changed\",false);wait:0.5;expect:window.__log[window.__log.length-1]!==\"gameplay_stopped\"",
+  "steps": "ready;wait:3;expect:window.__log.join().includes(\"game_ready\");expect:window.__log.filter(function(x){return x===\"gameplay_started\"}).length===0;tap:boost_hammer;wait:0.6;expect:window.__log.filter(function(x){return x===\"gameplay_started\"}).length===1;tap:pause;wait:0.5;expect:window.__log[window.__log.length-1]===\"gameplay_stopped\";shot:pause;tap:resume;wait:0.5;expect:window.__log[window.__log.length-1]===\"gameplay_started\";js:window.__emit(\"pause_state_changed\",true);wait:0.5;expect:window.__log.filter(function(x){return x===\"gameplay_stopped\"}).length===2;js:window.__emit(\"pause_state_changed\",false);wait:0.5;expect:window.__log[window.__log.length-1]!==\"gameplay_stopped\"",
   "screen": "battle"
  },
  {
   "name": "pause_resume",
   "screen": "battle",
-  "steps": "ready;wait:1.5;js:window.__emit('pause_state_changed',true);wait:0.6;js:window.__emit('pause_state_changed',false);wait:0.6;expect:window.__log.filter(function(x){return /^gameplay/.test(x)}).join()==='gameplay_started,gameplay_stopped,gameplay_started'"
+  "steps": "ready;wait:3;tap:boost_hammer;wait:0.5;js:window.__emit('pause_state_changed',true);wait:0.6;js:window.__emit('pause_state_changed',false);wait:0.6;expect:window.__log.filter(function(x){return /^gameplay/.test(x)}).join()==='gameplay_started,gameplay_stopped,gameplay_started'"
  },
  {
   "name": "buy_gems",

@@ -5,6 +5,9 @@
     "yandex": {
       "useSignedData": false,
       "sendAnalyticsEvents": false
+    },
+    "poki": {
+      "sendAnalyticsEvents": false
     }
   },
   "device": {
@@ -16,6 +19,7 @@
   },
   "advertisement": {
     "useBuiltInErrorPopup": false,
+    "initialInterstitialDelay": 0,
     "interstitial": {
       "preloadOnStart": true
     },

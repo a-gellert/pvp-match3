@@ -6,6 +6,7 @@
 /out
 poki.zip
 /dist
+/out_poki
 preview_*.png
 .DS_Store
 Thumbs.db

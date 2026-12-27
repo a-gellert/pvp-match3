@@ -32,6 +32,7 @@ local function portal()
 		EVENT_NAME = { INTERSTITIAL_STATE_CHANGED = "inter", REWARDED_STATE_CHANGED = "rew", PAUSE_STATE_CHANGED = "pause", AUDIO_STATE_CHANGED = "audio" },
 		platform = {
 			send_message = add, language = function() return "ru" end, is_audio_enabled = yes,
+			send_custom_message = function(id, o) add("measure:" .. tostring(o.category) .. "/" .. tostring(o.what) .. "/" .. tostring(o.action)) end,
 			on = function(name, fn) listen(nil, name, fn) end,
 			get_server_time = function(ok, bad) if P.time then ok(nil, P.time) else bad() end end,
 		},
@@ -94,6 +95,11 @@ test("gameplay start and stop alternate, nothing before ready", function()
 	platform.game_ready(); platform.game_ready(); eq(logged("ready"), 1)
 	platform.gameplay_start(); platform.gameplay_start(); platform.gameplay_stop(); platform.gameplay_stop()
 	eq(logged("start"), 1); eq(logged("stop"), 1)
+end)
+
+test("measure sends custom events through the portal", function()
+	platform.measure("battle", "campaign_12", "start")
+	eq(logged("measure:battle/campaign_12/start"), 1)
 end)
 
 test("rewarded: paid only after the video, once, silent and frozen meanwhile", function()

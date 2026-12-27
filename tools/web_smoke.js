@@ -7,6 +7,9 @@
 // Ключи (они же поля сценария в --list): size=720x1280  lang=ru  screen=<pvp.debug_screen>  cfg=pvp.debug_popup=pass,...
 //   fresh=1 (новый профиль, по умолчанию)  f=<флаги подставной площадки, см. tools/web/fake_platform.js>
 //   save='{...}' или @файл.json (сохранение в облаке)  paid=<id оплаченных, но не выданных покупок>  dpr=1
+//   platform=poki (Playgama подставляет адаптер Poki; запросы к game-cdn.poki.com отдаёт подставной PokiSDK,
+//   его вызовы копятся в window.__poki; сохранение из save кладётся в localStorage ключом progress)
+//   pokilang=de (что отвечает подставной PokiSDK.getLanguage(), иначе lang)
 // Шаги: ready - дождаться игры | wait:<с> | until:<js>,<с> - ждать условия | shot:<имя> | tap:<кнопка из window.__game.buttons>
 //   click:<x>,<y> | hold:<x>,<y>,<мс> | drag:<x1>,<y1>,<x2>,<y2> | key:<клавиша> | size:<w>,<h> | hide | show | fps | prof:<мс> | reload
 //   monkey:<с>,<зерно> - случайные нажатия, ищет падения | expect:<js> - ошибка, если не истина | js:<выражение> - напечатать | play:<с> - играть ходами до конца боя
@@ -22,7 +25,7 @@ if (!BUNDLE || !OUT || OUT.startsWith('--')) {
   console.error('usage: node tools/web_smoke.js <bundle_dir> <out_dir> [--steps=... | --list=file.json]');
   process.exit(2);
 }
-const DEF = { size: '720x1280', lang: 'ru', screen: '', cfg: '', fresh: '1', f: '', save: '', paid: '', dpr: '1', steps: 'ready;wait:1.5;shot:boot' };
+const DEF = { size: '720x1280', lang: 'ru', screen: '', cfg: '', fresh: '1', f: '', save: '', paid: '', dpr: '1', platform: '', pokilang: '', steps: 'ready;wait:1.5;shot:boot' };
 const cli = {};
 for (const a of rest) {
   const m = a.match(/^--(\w+)(?:=([\s\S]*))?$/);
@@ -45,6 +48,48 @@ const BROWSER = [process.env.BROWSER_PATH,
 if (!BROWSER) { console.error('No Edge/Chrome found'); process.exit(1); }
 if (!fs.existsSync(path.join(BUNDLE, 'index.html'))) { console.error('нет сборки: ' + BUNDLE); process.exit(1); }
 fs.mkdirSync(OUT, { recursive: true });
+// Сборка для Poki сама выбирает платформу (forciblySetPlatformId в конфиге моста).
+let FORCED_POKI = false;
+try { FORCED_POKI = JSON.parse(fs.readFileSync(path.join(BUNDLE, 'playgama-bridge-config.json'), 'utf8')).forciblySetPlatformId === 'poki'; } catch {}
+
+// Подставной PokiSDK: Playgama Bridge грузит его как <script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js">
+// (tools/web_smoke.js отвечает на этот запрос через CDP Fetch). Вызовы пишутся в window.__poki.
+const POKI_MOCK = `(function () {
+  window.__poki = [];
+  function log(name, arg) { window.__poki.push(arg === undefined ? name : name + ':' + arg); }
+  window.PokiSDK = {
+    init: function () { log('init'); return Promise.resolve(); },
+    gameLoadingProgress: function (d) { log('gameLoadingProgress', Math.round(((d && d.percentageDone) || 0) * 100)); },
+    gameLoadingFinished: function () { log('gameLoadingFinished'); },
+    gameplayStart: function () { log('gameplayStart'); },
+    gameplayStop: function () { log('gameplayStop'); },
+    commercialBreak: function (onStart) {
+      log('commercialBreak');
+      if (window.__pokiNoAd) return Promise.resolve();
+      try { if (typeof onStart === 'function') onStart(); } catch (e) {}
+      return new Promise(function (resolve) { setTimeout(function () { log('commercialBreak:done'); resolve(); }, 120); });
+    },
+    rewardedBreak: function (opts) {
+      var onStart = typeof opts === 'function' ? opts : (opts && opts.onStart);
+      log('rewardedBreak');
+      if (window.__pokiNoAd) return Promise.resolve(false);
+      try { if (typeof onStart === 'function') onStart(); } catch (e) {}
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          var ok = !window.__pokiNoReward;
+          log('rewardedBreak:' + (ok ? 'success' : 'error'));
+          resolve(ok);
+        }, 120);
+      });
+    },
+    measure: function (c, w, a) { log('measure', c + '/' + w + '/' + a); },
+    getLanguage: function () { return String(window.__pokiLang || window.__lang || 'en').split('-')[0].toLowerCase(); },
+    getURLParam: function () { return null; },
+    getDeviceInfo: function () { return { category: 'desktop' }; },
+    movePill: function () {}, setDebug: function () {}, captureError: function () {},
+    isAdBlocked: function () { return false; }, shareableURL: function () { return Promise.resolve(''); }
+  };
+})();`;
 
 let cur = { ...DEF };
 function page() {
@@ -58,16 +103,19 @@ function page() {
   html = html.replace(re, `$1\nCUSTOM_PARAMETERS["engine_arguments"] = ${JSON.stringify(args)};`);
   const save = cur.save.startsWith('@') ? fs.readFileSync(cur.save.slice(1), 'utf8') : cur.save;
   const flags = Object.fromEntries(cur.f.split(',').filter(Boolean).map(x => [x, 1]));
+  const poki = cur.platform === 'poki';
   const boot = `<script>
 // отладочный движок зовёт getError после каждой команды и ждёт видеокарту: без этого 5 кадров вместо 30
 if (window.WebGL2RenderingContext) WebGL2RenderingContext.prototype.getError = function () { return 0; };
 window.__smoke = 1; window.__log = []; window.__f = ${JSON.stringify(flags)}; window.__lang = ${JSON.stringify(cur.lang)};
-window.__paid = ${JSON.stringify(cur.paid.split(',').filter(Boolean))};
-${save ? `window.__cloud = { progress: ${save} };` : ''}
+window.__pokiLang = ${JSON.stringify(cur.pokilang)}; window.__paid = ${JSON.stringify(cur.paid.split(',').filter(Boolean))};
+${save ? (poki ? `try { localStorage.setItem('progress', JSON.stringify(${save})); } catch (e) {}` : `window.__cloud = { progress: ${save} };`) : ''}
 Object.defineProperty(navigator, 'language', { get: function () { return ${JSON.stringify(cur.lang)}; } });
 ${fs.readFileSync(path.join(__dirname, 'web', 'fake_platform.js'), 'utf8')}
 </script>`;
-  return html.replace('<head>', '<head>\n' + boot).replace('if (engineStarted) return;', 'if (engineStarted) return; __spy();');
+  html = html.replace('<head>', '<head>\n' + boot);
+  // В сборке для Poki подставная площадка Yandex не нужна: window.bridge остаётся настоящим Playgama Bridge.
+  return poki ? html : html.replace('if (engineStarted) return;', 'if (engineStarted) return; __spy();');
 }
 
 const MIME = {
@@ -135,11 +183,20 @@ srv.listen(PORT, '127.0.0.1', async () => {
       errors++;
       const ex = d.params.exceptionDetails;
       console.log('[js-err]', ex.text, (ex.exception && ex.exception.description || '').slice(0, 600));
+    } else if (d.method === 'Fetch.requestPaused') {
+      // Poki SDK грузится с чужого домена: отдаём вместо него подставной PokiSDK.
+      const p = d.params, sdk = /game-cdn\.poki\.com\/scripts\/v2\/poki-sdk\.js/.test(p.request.url);
+      ws.send(JSON.stringify({ id: ++msgId, method: 'Fetch.fulfillRequest', params: {
+        requestId: p.requestId, responseCode: sdk ? 200 : 404,
+        responseHeaders: sdk ? [{ name: 'Content-Type', value: 'application/javascript' }, { name: 'Access-Control-Allow-Origin', value: '*' }] : [],
+        body: Buffer.from(sdk ? POKI_MOCK : '').toString('base64'),
+      } }));
     }
   });
   await new Promise(r => (ws.readyState === 1 ? r() : ws.addEventListener('open', r)));
   await cdp('Runtime.enable');
   await cdp('Page.enable');
+  await cdp('Fetch.enable', { patterns: [{ urlPattern: '*game-cdn.poki.com*' }] });
 
   let W = 0, H = 0;
   const setSize = async (w, h) => {
@@ -187,10 +244,11 @@ srv.listen(PORT, '127.0.0.1', async () => {
     // чистая память браузера: сценарии не видят сохранений друг друга
     await cdp('Page.navigate', { url: 'about:blank' });
     await cdp('Storage.clearDataForOrigin', { origin: `http://127.0.0.1:${PORT}`, storageTypes: 'indexeddb,local_storage' });
-    console.log(`== ${sc.name} (${cur.size}, ${cur.lang}${cur.screen ? ', ' + cur.screen : ''}${cur.f ? ', ' + cur.f : ''})`);
+    console.log(`== ${sc.name} (${cur.size}, ${cur.lang}${cur.platform ? ', ' + cur.platform + (FORCED_POKI ? '/forced' : '') : ''}${cur.screen ? ', ' + cur.screen : ''}${cur.f ? ', ' + cur.f : ''})`);
     const fail = async why => { errors++; console.log('  [fail]', why); await shot('fail_' + sc.name); };
+    const navUrl = () => `http://127.0.0.1:${PORT}/?n=${++msgId}` + (cur.platform === 'poki' && !FORCED_POKI ? '&platform_id=poki' : '');
     await setSize(...cur.size.split('x').map(Number));
-    await cdp('Page.navigate', { url: `http://127.0.0.1:${PORT}/?n=${msgId}` });
+    await cdp('Page.navigate', { url: navUrl() });
     for (const step of cur.steps.split(';').filter(Boolean)) {
       const i = step.indexOf(':');
       const cmd = i < 0 ? step : step.slice(0, i);
@@ -245,7 +303,7 @@ srv.listen(PORT, '127.0.0.1', async () => {
       else if (cmd === 'reload') { // облако остаётся, как у настоящего игрока; профиль больше не новый
         const cloud = await evalJs('JSON.stringify((window.__cloud || {}).progress || null)');
         cur.save = cloud === 'null' ? '' : cloud; cur.fresh = '0'; cur.screen = '';
-        await cdp('Page.navigate', { url: `http://127.0.0.1:${PORT}/?n=${msgId}` });
+        await cdp('Page.navigate', { url: navUrl() });
         await sleep(300);
       } else if (cmd === 'play') { // бой до конца с ключом pvp.autoplay=1
         if (!await until("window.__game && window.__game.popup !== ''", n[0] || 60)) { await fail('бой не закончился: ' + JSON.stringify(await evalJs('window.__game.battle'))); break; }

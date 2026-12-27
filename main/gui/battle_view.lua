@@ -1936,6 +1936,7 @@ function M.on_booster_tap(kind)
 		st.app.buy_booster_ad(kind)
 		return
 	end
+	st.app.battle_input = true
 	if kind == "hammer" then
 		st.hammer_mode = not st.hammer_mode
 		if st.hammer_mode then
@@ -2256,6 +2257,7 @@ end
 function M.cast_ult()
 	local s = st.session
 	if st.busy or not (s and s.status == "play" and s.turn == "player") then return end
+	st.app.battle_input = true
 	if battle.use_ult(s) then
 		M.process()
 	else
@@ -2324,6 +2326,7 @@ function M.touch_start(x, y)
 	if not can_act() then return end
 	local r, c = screen_to_cell(x, y)
 	if not r then return end
+	st.app.battle_input = true
 	if st.hammer_mode then
 		st.hammer_mode = false
 		if battle.use_booster(st.session, "hammer", r, c) then st.app.boosters_changed(); M.process() else M.refresh_hud() end

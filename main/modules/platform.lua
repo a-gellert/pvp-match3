@@ -152,7 +152,19 @@ function M.init(on_pause)
 	if ok and on == false then st.host_mute = true; sync_sound() end
 end
 
+-- ---------------------------------------------------------------- analytics
+-- Custom events for portal analytics: PokiSDK.measure on Poki, a no-op on the other portals.
+function M.measure(category, what, action)
+	if not bridge.get() then return end
+	bridge.call("platform", "send_custom_message", category, { category = category, what = what, action = action })
+end
+
 function M.language()
+	-- Poki reports the page locale (PokiSDK.getLanguage): more accurate than navigator.language.
+	if html5 and html5.run then
+		local ok, code = pcall(html5.run, "window.PokiSDK&&PokiSDK.getLanguage?PokiSDK.getLanguage():''")
+		if ok and type(code) == "string" and code ~= "" then return code end
+	end
 	local ok, code = bridge.call("platform", "language")
 	return ok and type(code) == "string" and code ~= "" and code or nil
 end
