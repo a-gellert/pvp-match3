@@ -80,6 +80,7 @@ end
 M.WHITE    = V4(1, 1, 1, 1)
 M.CLEAR    = V4(1, 1, 1, 0)
 M.INK      = M.hex("#090d16")
+M.NO_OUTLINE = V4(1, 0.9, 0.6, 0)
 M.BG_DARK  = M.hex("#162032")
 M.BG_PANEL = M.hex("#22314a")
 M.BG_CARD  = M.hex("#2b3e5e")
@@ -211,7 +212,7 @@ function M.text(parent, str, x, y, size, color, outline)
 	local s = size / M.FONT_SIZE
 	gui.set_scale(n, V3(s, s, 1))
 	gui.set_color(n, color or M.BONE)
-	gui.set_outline(n, outline or M.INK)
+	gui.set_outline(n, outline or (color == M.INK and M.NO_OUTLINE) or M.INK) -- dark on dark is a smudge
 	gui.set_shadow(n, V4(0, 0, 0, 0.45))
 	gui.set_inherit_alpha(n, true)
 	if parent then gui.set_parent(n, parent) end

@@ -1,6 +1,7 @@
 -- Purchases through Bridge: catalog, purchase, restore.
--- Order: grant -> save -> consume. If the game closes in between, the purchase stays unconsumed and
--- restore() finishes the job on the next launch; a receipt that was already granted never pays twice.
+-- Order: grant -> save -> the cloud confirms -> consume. If the game closes or the network fails in
+-- between, the purchase stays unconsumed and restore() finishes the job on the next launch or on another
+-- device; a receipt that was already granted never pays twice.
 local bridge = require "main.modules.bridge"
 local save = require "main.modules.save"
 local products = require "main.modules.products"
@@ -51,8 +52,12 @@ local function deliver(id, token)
 	local p = products.get(id)
 	if not p then return false end
 	local fresh = progress.grant_product(id, token)
-	save.flush()
-	if p.kind == "use" then bridge.call("payments", "consume_purchase", id, function() end, function() end) end
+	if p.kind == "use" then
+		if not fresh then progress.save() end -- granted earlier, the cloud may still not know about it
+		save.when_stored(function() bridge.call("payments", "consume_purchase", id, function() end, function() end) end)
+	else
+		save.flush()
+	end
 	return fresh
 end
 
@@ -60,9 +65,10 @@ local function token_of(item)
 	return type(item) == "table" and (item.purchaseToken or item.token or item.orderId) or nil
 end
 
--- on_done("ok" | "cancel" | "unavailable")
+-- on_done("ok" | "cancel" | "unavailable" | "busy"), busy: the payment window is already open
 function M.buy(id, on_done)
-	if busy or not M.available(id) then on_done("unavailable"); return end
+	if busy then on_done("busy"); return end
+	if not M.available(id) then on_done("unavailable"); return end
 	busy = true
 	local called = false
 	local function finish(status)

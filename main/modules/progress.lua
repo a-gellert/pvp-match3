@@ -128,13 +128,21 @@ function M.save()
 	if M.persist then M.persist(M.data) end
 end
 
-local function merge_defaults(dst, def)
+-- Whole non-negative number or nil: the only kind of number the save has.
+local function whole(v)
+	v = tonumber(v)
+	if not v or v ~= v or v < 0 or v > 1e15 then return nil end
+	return math.floor(v)
+end
+
+-- A save may be cut short, damaged or made by an older version: every field gets the type of its default,
+-- what cannot be read becomes the default. A wrong field must never stop the game from starting.
+local function repair(dst, def)
 	for k, v in pairs(def) do
-		if dst[k] == nil then
-			dst[k] = v
-		elseif type(v) == "table" and type(dst[k]) == "table" and k ~= "chests" and k ~= "stars" and k ~= "heroic" then
-			merge_defaults(dst[k], v)
-		end
+		local x = dst[k]
+		if type(v) == "number" then dst[k] = whole(x) or v
+		elseif type(x) ~= type(v) then dst[k] = v
+		elseif type(v) == "table" then repair(x, v) end
 	end
 end
 
@@ -151,6 +159,38 @@ local function dense(t, map)
 	return out
 end
 
+-- Tables whose keys are not in the default profile.
+local function repair_lists(raw)
+	local function star(v) return math.min(3, whole(v) or 0) end
+	raw.stars = dense(raw.stars, star)
+	raw.heroic = dense(raw.heroic, star)
+	raw.chests = dense(raw.chests, function(v)
+		local r = type(v) == "table" and v.rarity or v
+		return config.CHESTS[r] and r or nil
+	end)
+	raw.iap_tokens = dense(raw.iap_tokens, function(v) return type(v) == "string" and v or nil end)
+	for id, c in pairs(raw.cards) do
+		if not squads.get(id) then raw.cards[id] = nil else c.level = math.max(1, c.level) end
+	end
+	for id, v in pairs(raw.owned) do if v ~= true then raw.owned[id] = nil end end
+	for k, v in pairs(raw.stats) do raw.stats[k] = whole(v) or 0 end
+	for id, v in pairs(raw.talents) do
+		local t = talents.BY_ID[id]
+		raw.talents[id] = t and math.min(t.max, whole(v) or 0) or nil
+	end
+	for id, v in pairs(raw.ach) do raw.ach[id] = goals.ACH_BY_ID[id] and whole(v) or nil end
+	raw.pass.free, raw.pass.prem = math.min(season.COUNT, raw.pass.free), math.min(season.COUNT, raw.pass.prem)
+	local sv = raw.survival
+	for id, v in pairs(sv.relics) do if v ~= true or not config.RELIC_BY_ID[id] then sv.relics[id] = nil end end
+	sv.choices = type(sv.choices) == "table" and dense(sv.choices, function(id) return config.RELIC_BY_ID[id] and id or nil end) or nil
+	-- today's and this week's blocks are simply made anew
+	if not quests.valid_daily(raw.daily) then raw.daily = nil end
+	if not goals.valid_weekly(raw.weekly) then raw.weekly = nil end
+	if type(raw.fight) ~= "table" then raw.fight = nil end
+	local f = raw.fails
+	if not (type(f) == "table" and type(f.key) == "string" and whole(f.n)) then raw.fails = nil end
+end
+
 local function valid(raw)
 	return type(raw) == "table" and type(raw.cards) == "table" and type(raw.slots) == "table"
 end
@@ -161,18 +201,13 @@ function M.load(raw)
 	if config.VIDEO_MODE then
 		M.data = video_data()
 	elseif valid(raw) then
-		merge_defaults(raw, default_data())
-		local star = function(v) return math.max(0, math.min(3, tonumber(v) or 0)) end
-		raw.stars = dense(raw.stars, star)
-		raw.heroic = dense(raw.heroic, star)
-		raw.chests = dense(raw.chests, function(v)
-			local r = type(v) == "table" and v.rarity or v
-			return config.CHESTS[r] and r or nil
-		end)
+		local version = whole(raw.version) or 0
+		repair(raw, default_data())
+		repair_lists(raw)
 		raw.max_moves = math.max(config.START_MOVES, math.min(config.MAX_MOVES, raw.max_moves))
 		raw.max_prestige = math.max(raw.max_prestige, raw.prestige)
 		-- before v4 the campaign had 30 stages and its counter stopped at 30 even after the last boss
-		if (raw.version or 0) < 4 then
+		if version < 4 then
 			if #raw.stars >= 30 and raw.max_stage_unlocked == 30 then raw.max_stage_unlocked = 31 end
 			raw.stats.bosses = math.floor((raw.max_stage_unlocked - 1) / campaign.STAGES_PER_BIOME)
 			raw.battle_speed = 2
@@ -211,7 +246,7 @@ function M.roll_time()
 	quests.ensure_daily(d)
 	if goals.refresh_week(d, season.week(quests.now())) then changed = true end
 	local idx = season.index(quests.now())
-	if d.pass.season == 0 then
+	if d.pass.season == 0 or d.pass.season > idx + 1 then
 		d.pass.season = idx
 		d.season_best = d.prestige
 		changed = true
@@ -1147,7 +1182,7 @@ function M.survival_start(pay)
 	sv.active = true
 	sv.step = 1
 	sv.hp = M.hero_hp()
-	sv.relics = {}
+	sv.relics, sv.choices = {}, nil
 	M.save()
 	return true
 end
@@ -1177,9 +1212,29 @@ function M.propose_relics(n)
 	return out
 end
 
-function M.add_survival_relic(id)
+-- The choice waits in the save: reloading the page neither skips it nor offers other relics.
+function M.offer_relics()
+	M.data.survival.choices = M.propose_relics(config.SURVIVAL.relic_choices)
+	M.save()
+end
+function M.relics_offered()
+	local list = M.survival_active() and M.data.survival.choices
+	return list and #list > 0 and list or nil
+end
+-- id: nil when the player skips the choice
+function M.pick_relic(id)
 	local sv = M.data.survival
-	sv.relics[id] = true
+	sv.choices = nil
+	if id then sv.relics[id] = true end
+	M.save()
+end
+
+-- The run remembers damage at once: reloading the page in the middle of a fight does not heal.
+function M.survival_damage(hp)
+	local sv = M.data.survival
+	hp = math.floor(hp)
+	if not sv.active or hp < 1 or hp >= sv.hp then return end
+	sv.hp = hp
 	M.save()
 end
 
@@ -1200,7 +1255,7 @@ function M.survival_finish()
 	sv.active = false
 	sv.step = 0
 	sv.hp = 0
-	sv.relics = {}
+	sv.relics, sv.choices = {}, nil
 	M.save()
 end
 
@@ -1210,7 +1265,7 @@ function M.survival_fail()
 	sv.active = false
 	sv.step = 0
 	sv.hp = 0
-	sv.relics = {}
+	sv.relics, sv.choices = {}, nil
 	M.save()
 end
 

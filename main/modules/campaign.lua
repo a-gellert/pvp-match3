@@ -146,8 +146,14 @@ M.BOSS_HP = 1.25
 M.BOSS_ATK = 1.06
 -- Per-boss tuning from tools/lua/balance.lua
 M.BOSS_TUNE = {
-	[6] = 1.60, [12] = 1.42, [18] = 0.90, [24] = 1.25, [30] = 1.50, [36] = 1.25, [42] = 1.70, [48] = 1.20, [54] = 1.15, [60] = 0.90,
-	[-6] = 1.45, [-12] = 1.04, [-18] = 1.07, [-24] = 0.97, [-30] = 1.50, [-36] = 0.90, [-42] = 1.50, [-48] = 0.78, [-54] = 0.78, [-60] = 0.80,
+	[6] = 1.60, [12] = 1.42, [18] = 0.90, [24] = 1.25, [30] = 1.42, [36] = 1.25, [42] = 1.70, [48] = 1.20, [54] = 1.15, [60] = 0.86,
+	[-6] = 1.45, [-12] = 1.04, [-18] = 1.07, [-24] = 0.97, [-30] = 1.50, [-36] = 0.90, [-42] = 1.50, [-48] = 0.78, [-54] = 0.73, [-60] = 0.80,
+}
+-- Enemy HP of ordinary stages that came out harder than their neighbours (balance.lua tune-stage)
+M.STAGE_TUNE = {
+	[23] = 0.89, [56] = 0.82, [57] = 0.67, [59] = 0.68,
+	[-43] = 0.80, [-46] = 0.63, [-47] = 0.76, [-49] = 0.72, [-50] = 0.68, [-51] = 0.61, [-52] = 0.61, [-53] = 0.80,
+	[-56] = 0.67, [-57] = 0.63, [-58] = 0.65, [-59] = 0.65,
 }
 -- Gentle onboarding ramp
 local function ramp(n)
@@ -256,7 +262,7 @@ local function gen_stage(n, hand, heroic)
 	local pre = heroic and 1 or ramp(n)
 	-- Valley after a boss: the first stage of each region is a breather.
 	if not boss and in_biome == 1 and n > 1 then pre = pre * 0.85 end
-	local tune = boss and (M.BOSS_HP * (M.BOSS_TUNE[heroic and -n or n] or 1)) or (n > 6 and M.STAGE_HP or 1)
+	local tune = boss and (M.BOSS_HP * (M.BOSS_TUNE[heroic and -n or n] or 1)) or (n > 6 and M.STAGE_HP or 1) * (M.STAGE_TUNE[heroic and -n or n] or 1)
 	local a = M.army(t, ids, pre * tune, (heroic and 1 or math.min(1, n <= 5 and 0.3 + n * 0.12 or 0.8 + n * 0.02)) * (boss and M.BOSS_ATK or 1), hand and hand.moves)
 	local gold = stage_gold(n)
 	local st = {
@@ -422,7 +428,7 @@ function M.gauntlet_enemy(step, power, seed)
 		boss_mod = boss and "ash_bombs" or nil,
 	}
 end
-M.GAUNTLET_HP, M.GAUNTLET_ATK = 0.45, 0.50
+M.GAUNTLET_HP, M.GAUNTLET_ATK = 0.78, 0.62 -- tools/lua/gauntlet.lua: the bot completes about 7 runs of 10
 
 -- Abyss: endless ladder. Floors do not adapt to the player: every floor is a fixed wall to grow over.
 function M.abyss_enemy(floor)

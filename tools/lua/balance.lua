@@ -2,6 +2,7 @@
 --   luajit tools/lua/balance.lua [fights per stage] [from] [to] [heroic]
 --   luajit tools/lua/balance.lua tune [normal|heroic] [from region] [to region]   prints BOSS_TUNE
 --   that brings every boss to its target; run the parts side by side (tools/lua/run_all.sh tune)
+--   luajit tools/lua/balance.lua tune-stage <goal> <stage> [stage ...]   the same for STAGE_TUNE, -n = heroic
 dofile("tools/lua/mock.lua")
 local campaign = require "main.modules.campaign"
 local config = require "main.modules.config"
@@ -54,6 +55,19 @@ if arg and arg[0] and arg[0]:find("balance") then
 				end
 				io.write(string.format("[%d] = %.2f, ", heroic and -n or n, (lo + hi) / 2 * (campaign.BOSS_TUNE[heroic and -n or n] or 1)))
 			end
+		end
+		print()
+		return
+	end
+	if arg[1] == "tune-stage" then
+		for i = 3, #arg do
+			local n = tonumber(arg[i])
+			local lo, hi = 0.6, 1.2
+			for _ = 1, 5 do
+				local k = (lo + hi) / 2
+				if M.stage(math.abs(n), 200, n < 0, k) > tonumber(arg[2]) then lo = k else hi = k end
+			end
+			io.write(string.format("[%d] = %.2f, ", n, (lo + hi) / 2 * (campaign.STAGE_TUNE[n] or 1)))
 		end
 		print()
 		return

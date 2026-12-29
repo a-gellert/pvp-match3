@@ -11,7 +11,7 @@ M.WEEKLY = {
 	{ id = "w_upgrade", key = "Q_upgrade",  stat = "upgrades", target = 6,    icon = "icon_cards" },
 	{ id = "w_skills", key = "Q_skills",   stat = "skills",   target = 60,   icon = "icon_star" },
 	{ id = "w_specials", key = "Q_specials", stat = "specials", target = 60,   icon = "spec_bomb" },
-	{ id = "w_combos", key = "Q_combos",   stat = "combos",   target = 60,   icon = "icon_fire" },
+	{ id = "w_combos", key = "Q_combos",   stat = "combos",   target = 120,  icon = "icon_fire" },
 	{ id = "w_trial", key = "W_trial",    stat = "trials",   target = 4,    icon = "face_dragon" },
 	{ id = "w_gauntlet", key = "W_gauntlet", stat = "gauntlet", target = 12,   icon = "icon_fire" },
 }
@@ -20,10 +20,19 @@ for _, q in ipairs(M.WEEKLY) do M.WEEKLY_BY_ID[q.id] = q end
 M.WEEKLY_COUNT = 3
 M.WEEKLY_DIAMONDS = 12
 
+function M.valid_weekly(w)
+	if type(w) ~= "table" or type(w.week) ~= "number" or type(w.quests) ~= "table" then return false end
+	for i = 1, M.WEEKLY_COUNT do
+		local q = w.quests[i]
+		if type(q) ~= "table" or not M.WEEKLY_BY_ID[q.id] or type(q.prog) ~= "number" then return false end
+	end
+	return true
+end
+
 function M.refresh_week(data, week)
 	if data.weekly and data.weekly.week == week then return false end
-	-- a clock moved back must not hand out the same week again
-	if data.weekly and week < data.weekly.week then return false end
+	-- a clock moved back must not hand out the same week again (a week far ahead is a damaged save)
+	if data.weekly and week < data.weekly.week and data.weekly.week <= week + 5 then return false end
 	local r = rng.new(week * 613 + 29)
 	local pool = {}
 	for _, q in ipairs(M.WEEKLY) do

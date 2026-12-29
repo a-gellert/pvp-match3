@@ -181,15 +181,10 @@ B.win = function(app, root, data)
 	end
 	if data.stats or xp > 0 then
 		local parts = {}
-		if data.stats then parts[1] = i18n.t("STATS_LINE", { d = data.stats.damage or 0, c = data.stats.max_combo or 0, s = data.stats.skills or 0 }) end
+		if data.stats then parts[1] = i18n.t("STATS_LINE", { d = data.stats.damage or 0, c = data.stats.best_blast or 0, s = data.stats.skills or 0 }) end
 		if xp > 0 then parts[#parts + 1] = i18n.t("PASS_XP", { n = xp }) end
 		ui.label(p, table.concat(parts, "  |  "), 0, y - 4, 18, ui.DIM, w - 60)
 	end
-	if not data.followups_queued then
-		data.followups_queued = true
-		if data.league_up then app.queue_popup("league") end
-	end
-
 	-- Buttons
 	local by = -h / 2 + 150
 	local mode = s and s.mode
@@ -616,7 +611,7 @@ B.relic = function(app, root, data)
 			app.rebuild()
 			return
 		end
-		progress.add_survival_relic(id)
+		progress.pick_relic(id)
 		app.close_popup(true)
 		app.start_survival()
 	end
@@ -637,8 +632,11 @@ B.relic = function(app, root, data)
 	end
 	ui.btn(p, "btn_dark", 0, -h / 2 + 62, w - 140, 64, i18n.t("RELIC_SKIP"), 22, function()
 		app.close_popup(true)
-		if not camp then app.start_survival() end
-	end)
+		if not camp then
+			progress.pick_relic(nil)
+			app.start_survival()
+		end
+	end, { id = "relic_skip" })
 end
 
 -- ---------------------------------------------------------------- new story squad
@@ -739,9 +737,9 @@ local function strength_line(p, y, w, need)
 	ui.label(p, i18n.t("POWER_VS", { a = mine, b = need }), 0, y, 20, col, w - 60)
 end
 
-local function boss_mod_box(p, y, w, mod)
+local function boss_mod_box(p, y, w, mod, level)
 	local mp = ui.slice(p, "card_rare", 0, y, w - 70, 42, ui.WHITE, 12)
-	ui.label(mp, i18n.t("BOSS_MOD_" .. mod) .. ": " .. i18n.t("BOSS_MODD_" .. mod), 0, 1, 15, ui.GOLD, w - 90)
+	ui.label(mp, i18n.t("BOSS_MOD_" .. mod) .. ": " .. i18n.t("BOSS_MODD_" .. mod, { n = battle.boss_mod_blocks(level) }), 0, 1, 15, ui.GOLD, w - 90)
 end
 
 B.stage = function(app, root, data)
@@ -786,7 +784,7 @@ B.stage = function(app, root, data)
 		y = y - 42
 	end
 	if stg.boss_mod then
-		boss_mod_box(p, y - 4, w, stg.boss_mod)
+		boss_mod_box(p, y - 4, w, stg.boss_mod, stg.boss_mod_level)
 		y = y - 50
 	end
 	strength_line(p, y, w, campaign.rating(stg.id, heroic))
@@ -847,7 +845,7 @@ B.trial = function(app, root)
 	ui.text(p, i18n.t("MOVES_FMT", { n = boss.moves }), 120, y, 22, ui.BONE)
 	y = y - (boss.boss_mod and 44 or 66)
 	if boss.boss_mod then
-		boss_mod_box(p, y, w, boss.boss_mod)
+		boss_mod_box(p, y, w, boss.boss_mod, boss.boss_mod_level)
 		y = y - 54
 	end
 	-- Reward preview: the streak raises diamonds; every 3rd day in a row pays a royal chest.
@@ -1165,16 +1163,9 @@ function M.on_back(app)
 	elseif kind == "new_squad" then
 		app.close_popup(true)
 		app.after_new_squad()
-	elseif kind == "relic" then
-		if app.popup and app.popup.data and app.popup.data.campaign then
-			app.close_popup(true)
-		else
-			app.close_popup(true)
-			app.start_survival()
-		end
 	elseif kind == "language" then
 		app.open_popup(app.popup.data and app.popup.data.from or "settings")
-	elseif kind == "save_error" or kind == "chest" then
+	elseif kind == "save_error" or kind == "chest" or kind == "relic" then -- these need an answer
 		return
 	else
 		app.close_popup()

@@ -174,6 +174,10 @@ end
 -- Things that pop up when the player arrives in the hub: only results he has not seen yet.
 function app.hub_entered()
 	local d = progress.data
+	if app.league_up then
+		app.queue_popup("league")
+		app.league_up = nil
+	end
 	if app.abandoned then
 		app.queue_popup("abandoned", app.abandoned)
 		app.abandoned = nil
@@ -228,8 +232,17 @@ function app.start_abyss() app.start_fight(fights.abyss()) end
 function app.start_pvp_search() app.open_popup("pvp_search", { opp = fights.pvp(os.time()).opp }) end
 function app.launch_pvp(opp) app.start_fight(fights.pvp(nil, opp)) end
 
+local function open_relics()
+	app.open_popup("relic", {
+		step = progress.survival_step() - 1, total = config.SURVIVAL.battles,
+		survival_hp = progress.data.survival.hp, survival_max = progress.hero_hp(),
+		relic_choices = progress.relics_offered() or {},
+	})
+end
+
 -- Gauntlet: 5 fights with carried HP and a relic choice after every win. pay: a run above the daily limit.
 function app.start_survival(pay)
+	if progress.relics_offered() then open_relics(); return end -- the page was closed on the choice
 	if not progress.survival_active() or progress.survival_step() <= 0 or (progress.data.survival.hp or 0) <= 0 then
 		if not progress.survival_start(pay) then app.show_hub("tower"); return end
 	end
@@ -243,33 +256,36 @@ function app.boosters_changed()
 	progress.save()
 end
 
-function app.finish_survival_win()
+-- battle_view calls it after every action, before the animation. A decided fight is written down at once:
+-- a page closed during the victory animation keeps the win. A defeat waits (a video may continue the
+-- fight), only the gauntlet has no second chance.
+function app.fight_changed()
 	local s, f = app.session, app.last_fight
-	local final = f.step >= config.SURVIVAL.battles
-	local res = progress.apply_battle_result(fights.result(f, s, true))
-	res.stats, res.step, res.total = s.stats, f.step, config.SURVIVAL.battles
-	if final then
-		progress.survival_finish()
-		res.survival_complete = true
-		app.open_popup("win", res)
-	else
-		progress.survival_step_done(s.player.hp)
-		res.survival_hp = progress.data.survival.hp
-		res.survival_max = progress.hero_hp()
-		res.relic_choices = progress.propose_relics(config.SURVIVAL.relic_choices)
-		app.open_popup("relic", res)
+	if not s or s.result then return end
+	local won = s.status == "win"
+	if s.status == "play" then
+		if s.mode == "survival" then progress.survival_damage(s.player.hp) end
+		return
+	elseif not won and s.mode ~= "survival" then return end
+	app.boosters_changed()
+	local res = progress.apply_battle_result(fights.result(f, s, won))
+	res.stats, s.result = s.stats, res
+	if res.league_up then app.league_up = true end
+	if s.mode == "survival" then
+		res.step, res.total = f.step, config.SURVIVAL.battles
+		if not won then progress.survival_fail()
+		elseif f.step >= config.SURVIVAL.battles then
+			progress.survival_finish()
+			res.survival_complete = true
+		else
+			progress.survival_step_done(s.player.hp)
+			progress.offer_relics()
+		end
 	end
 	save.flush()
 end
 
-function app.finish_survival_loss()
-	local res = progress.apply_battle_result(fights.result(app.last_fight, app.session, false))
-	progress.survival_fail()
-	save.flush()
-	app.pending_loss = nil
-	app.open_popup("lose", { gold = res.gold, prestige_delta = 0, can_revive = false, survival = true, reached = app.last_fight.step - 1 })
-end
-
+-- The animation is over: show the result.
 function app.on_battle_end(won)
 	local s = app.session
 	if not s then return end
@@ -280,14 +296,16 @@ function app.on_battle_end(won)
 		elseif s.mode == "survival" then platform.measure("battle", ev, "fail") end
 	end
 	app.boosters_changed()
+	app.fight_changed()
+	local res = s.result
 	if s.mode == "survival" then
-		if won then app.finish_survival_win() else app.finish_survival_loss() end
+		if not won then
+			app.open_popup("lose", { gold = res.gold, prestige_delta = 0, can_revive = false, survival = true, reached = res.step - 1 })
+		elseif res.survival_complete then app.open_popup("win", res)
+		else open_relics() end
 		return
 	end
 	if won then
-		local res = progress.apply_battle_result(fights.result(app.last_fight, s, true))
-		save.flush()
-		res.stats = s.stats
 		app.after_boss = res.first_clear and app.last_fight.opp.boss or app.after_boss
 		if res.unlocks and #res.unlocks > 0 then
 			-- Reveal the new story squad first, then the victory/reward panel.
@@ -312,7 +330,7 @@ end
 function app.apply_pending_loss()
 	if app.pending_loss then
 		if app.last_fight then platform.measure("battle", fight_event(app.last_fight), "fail") end
-		progress.apply_battle_result(app.pending_loss)
+		if progress.apply_battle_result(app.pending_loss).league_down then app.league_up = nil end
 		app.pending_loss = nil
 		save.flush()
 	end
@@ -425,7 +443,7 @@ function app.buy_product(id)
 		if status == "ok" then
 			audio.play("levelup")
 			app.refresh_then_popup("purchase", { ids = { id } })
-		elseif status == "unavailable" then
+		elseif status == "unavailable" then -- "busy" and "cancel" need no words
 			ui.toast(app, i18n.t("IAP_UNAVAILABLE"))
 		end
 	end)
@@ -433,6 +451,8 @@ end
 
 function app.pause()
 	if app.popup then return end
+	-- the fight is decided and written down, its window is on the way: too late to surrender
+	if app.screen == "battle" and app.session and app.session.status ~= "play" then return end
 	app.open_popup(app.screen == "battle" and "pause" or "settings")
 end
 
@@ -441,6 +461,16 @@ function app.resume_battle()
 end
 
 -- ---------------------------------------------------------------- lifecycle
+-- QA: the hinted move (three red rows) wins the fight.
+local function last_blow()
+	local s = app.session
+	if not s then return end
+	s.enemy.hp, s.enemy.max_hp, s.player.moves_left = 1, 1, 1
+	for r = 1, 3 do
+		for c = 1, 7 do s.board.grid[r][c] = { color = "red" } end
+	end
+	app.rebuild()
+end
 local function debug_setup(ds)
 	local d = progress.data
 	if ds == "" then return false end
@@ -482,11 +512,13 @@ local function debug_setup(ds)
 	elseif ds == "boss_relic" then
 		-- QA: stage 6, wave 1 dies to the next tap -> the wave-2 relic choice must open.
 		app.start_campaign(campaign.STAGES_PER_BIOME, true)
-		if app.session then
-			app.session.enemy.hp = 1
-			app.session.enemy.max_hp = 1
-			app.session.player.moves_left = 1
-		end
+		last_blow()
+	elseif ds == "survival_last" then app.start_survival(); last_blow()
+	elseif ds == "pvp_last" then
+		-- QA: the next hit wins the arena fight and opens the silver league.
+		d.prestige, d.max_prestige = 290, 290
+		app.launch_pvp(fights.pvp(5).opp)
+		last_blow()
 	elseif ds == "hub_early" then
 		-- QA: first Hub visit after 3 wins (progressive disclosure: Battle + Squads).
 		d.onboarding_done = false
@@ -678,6 +710,7 @@ function init(self)
 	timer.delay(0.45, false, function() audio.load_deferred(loader.base_url()) end)
 	-- the portal hides or pauses the game: what is not saved yet goes out now
 	platform.init(function(paused) if paused then save.flush() end end)
+	quests.clock = platform.clock
 	platform.sync_time(function(offset)
 		quests.time_offset = offset + sys.get_config_int("pvp.time_offset", 0)
 		load_save()
@@ -685,6 +718,7 @@ function init(self)
 end
 
 function update(self, dt)
+	platform.tick()
 	save.update(dt)
 	if not app.booted then return end
 	if update_size() then app.resize_t = 0.12 end

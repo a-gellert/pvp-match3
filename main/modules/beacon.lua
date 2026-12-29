@@ -1,6 +1,7 @@
 -- State for browser tests (tools/web_smoke.js): window.__game = { screen, tab, popup, buttons, ... }.
 -- Works only when the page has set window.__smoke; players never pay for it.
 local progress = require "main.modules.progress"
+local quests = require "main.modules.quests"
 
 local M = {}
 local on
@@ -28,7 +29,8 @@ function M.tick(app, dt)
 		screen = app.screen, tab = app.tab, popup = app.popup and app.popup.kind or "", vw = app.vw, vh = app.vh,
 		buttons = ui.hit_list(app.popup and "popup" or "screen"),
 		gold = d.gold, diamonds = d.diamonds, prestige = d.prestige, stage = d.max_stage_unlocked, chests = #d.chests,
-		battles = d.stats.battles, wins = d.stats.wins,
+		battles = d.stats.battles, wins = d.stats.wins, day = quests.today(),
+		run = { step = d.survival.step, hp = d.survival.hp, relics = #progress.survival_relic_ids() },
 	}
 	if app.screen == "battle" and s then
 		snap.battle = { mode = s.mode, status = s.status, turn = s.turn, round = s.turn_num, php = s.player.hp, pmax = s.player.max_hp, ehp = s.enemy.hp }

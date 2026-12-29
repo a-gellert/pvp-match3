@@ -38,6 +38,8 @@ M.HEAL_RATIO = 0.06     -- green 3-match heals 6% of max HP (at 3 moves per turn
 M.SHIELD_RATIO = 0.07   -- blue 3-match gives 7% of max HP as shield
 M.FURY_TURN = 8 -- from turn 8+, damage +20% per turn so battles always end
 
+M.BIG_BLAST = 6 -- "blast 6+ gems in one move" of the daily and weekly quests
+
 -- Commander ultimate ("Wrath of the Vanguard"): charges from big clusters, then hits all lanes
 -- and skips the enemy's next turn.
 M.ULT = {

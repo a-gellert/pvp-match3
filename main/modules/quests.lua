@@ -6,10 +6,11 @@ local rng = require "main.modules.rng"
 
 local M = {}
 
-M.time_offset = 0 -- debug: shift the clock (seconds)
+M.clock = os.time   -- the app puts platform.clock here: moving the device clock must not bring new days
+M.time_offset = 0   -- server time minus M.clock()
 
 function M.now()
-	return os.time() + M.time_offset
+	return M.clock() + M.time_offset
 end
 
 -- Local calendar day id (changes at local midnight).
@@ -41,7 +42,7 @@ M.POOL = {
 	{ id = "gems_purple", stat = "gems_purple", targets = { 30, 55, 90 },    gold = { 50, 80, 130 } },
 	{ id = "gems_green",  stat = "gems_green",  targets = { 30, 55, 90 },    gold = { 50, 80, 130 } },
 	{ id = "gems_blue",   stat = "gems_blue",   targets = { 30, 55, 90 },    gold = { 50, 80, 130 } },
-	{ id = "combos",      stat = "combos",      targets = { 4, 8, 12 },      gold = { 60, 100, 150 } },
+	{ id = "combos",      stat = "combos",      targets = { 10, 20, 30 },    gold = { 60, 100, 150 } }, -- moves with 6+ gems
 	{ id = "skills",      stat = "skills",      targets = { 3, 6, 10 },      diamonds = { 3, 5, 8 } },
 	{ id = "specials",    stat = "specials",    targets = { 3, 6, 10 },      gold = { 60, 100, 150 } },
 	{ id = "damage",      stat = "damage",      targets = { 250, 600, 1400 }, gold = { 70, 120, 180 } },
@@ -119,6 +120,23 @@ local function gen_free_deal(data, day)
 	local pool, real = squads.pool(rar, squads.region_at(data.max_stage_unlocked))
 	rar = real
 	return { id = r:pick(pool), count = FREE_COUNT[rar] or 2, claimed = false }
+end
+
+-- Is the daily block of a loaded save whole? A damaged one is made anew.
+function M.valid_daily(d)
+	if type(d) ~= "table" or type(d.day) ~= "number" or type(d.quests) ~= "table" or type(d.deals) ~= "table" then return false end
+	local function num(v, optional) return type(v) == "number" or (optional and v == nil) end
+	for i = 1, M.QUESTS_PER_DAY do
+		local q, x = d.quests[i], d.deals[i]
+		if type(q) ~= "table" or not (M.BY_ID[q.id] and num(q.target) and num(q.prog) and num(q.gold, true) and num(q.diamonds, true)) then return false end
+		if type(x) ~= "table" or not (squads.get(x.id) and num(x.count) and num(x.price)) then return false end
+	end
+	local fd = d.free_deal
+	if fd ~= nil and (type(fd) ~= "table" or not (squads.get(fd.id) and num(fd.count))) then return false end
+	for _, k in ipairs({ "ad_diamonds", "win_chests", "win_xp", "gold_chests", "gauntlet_ads", "gauntlet_runs" }) do
+		if not num(d[k], true) then return false end
+	end
+	return true
 end
 
 -- Keep the daily block complete for saves created before newer daily fields existed.

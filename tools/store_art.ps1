@@ -1,10 +1,11 @@
-# Store pictures from promo/: icon 512, covers 800x470 (ru, en), web/icon.png and web/emblem.png (loading screen).
+# Store pictures from promo/: icon 512, cover 800x470 (one for all languages: the title must be
+# the same everywhere, so nothing but "Gem Vanguard" is written on it), web/icon.png and web/emblem.png (loading screen).
 #   powershell -ExecutionPolicy Bypass -File tools/store_art.ps1
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
-using System; using System.Drawing; using System.Drawing.Drawing2D; using System.Drawing.Text;
+using System; using System.Drawing; using System.Drawing.Drawing2D;
 public static class Art {
   public static Bitmap Fit(Bitmap src, int w, int h) {
     float k = Math.Max(w / (float)src.Width, h / (float)src.Height);
@@ -26,15 +27,19 @@ public static class Art {
       }
     }
   }
-  public static void Title(Bitmap b, string text, string font, float cx, float cy, float size, float maxW) {
-    using (var fonts = new PrivateFontCollection()) using (var g = Graphics.FromImage(b)) using (var p = new GraphicsPath()) {
-      fonts.AddFontFile(font); g.SmoothingMode = SmoothingMode.AntiAlias;
-      p.AddString(text, fonts.Families[0], (int)FontStyle.Bold, size, new PointF(0, 0), StringFormat.GenericTypographic);
-      var r = p.GetBounds(); float k = Math.Min(1, maxW / r.Width);
-      using (var m = new Matrix()) { m.Translate(cx, cy); m.Scale(k, k); m.Translate(-(r.X + r.Width / 2), -(r.Y + r.Height / 2)); p.Transform(m); }
-      r = p.GetBounds();
-      using (var pen = new Pen(Color.FromArgb(255, 30, 18, 24), 9) { LineJoin = LineJoin.Round }) g.DrawPath(pen, p);
-      using (var br = new LinearGradientBrush(RectangleF.Inflate(r, 2, 2), Color.FromArgb(255, 255, 232, 170), Color.FromArgb(255, 214, 150, 70), 90f)) g.FillPath(br, p);
+  // Five gold crystals instead of the words.
+  public static void Crystals(Bitmap b, float cx, float cy) {
+    float[] at = { -170, -92, 0, 92, 170 }, size = { 13, 18, 27, 18, 13 };
+    using (var g = Graphics.FromImage(b)) {
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      for (int i = 0; i < at.Length; i++) {
+        float x = cx + at[i], h = size[i], w = h * 0.72f;
+        var all = new[] { new PointF(x, cy - h), new PointF(x + w, cy), new PointF(x, cy + h), new PointF(x - w, cy) };
+        var lit = new[] { all[0], new PointF(x, cy + h * 0.15f), all[3] };
+        using (var pen = new Pen(Color.FromArgb(255, 30, 18, 24), 8) { LineJoin = LineJoin.Round }) g.DrawPolygon(pen, all);
+        using (var br = new LinearGradientBrush(new RectangleF(x - w - 1, cy - h - 1, 2 * w + 2, 2 * h + 2), Color.FromArgb(255, 255, 226, 150), Color.FromArgb(255, 196, 128, 52), 90f)) g.FillPolygon(br, all);
+        using (var br = new SolidBrush(Color.FromArgb(120, 255, 250, 225))) g.FillPolygon(br, lit);
+      }
     }
   }
 }
@@ -48,14 +53,11 @@ Save-Art ([Art]::Fit($icon, 512, 512)) 'store\icon_512.png'
 Save-Art ([Art]::Fit($icon, 128, 128)) 'web\icon.png'
 Save-Art ([Art]::Fit($icon, 300, 300)) 'web\emblem.png'
 $wide = New-Object System.Drawing.Bitmap (Join-Path $root 'promo\gem_vanguard_landscape_1920x1080.png')
-Save-Art ([Art]::Fit($wide, 800, 470)) 'store\cover_en_800x470.png'
-# the ribbon is a shallow arc: its edges sink towards the ends
-$mid = 1430
-[Func[int,int]]$top = { param($x) 621 + [int](0.0000 * ($x - $mid) * ($x - $mid)) }
-[Func[int,int]]$bottom = { param($x) 693 + [int](0.0000 * ($x - $mid) * ($x - $mid)) }
-$ru = $wide.Clone([System.Drawing.Rectangle]::new(0, 0, $wide.Width, $wide.Height), [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-[Art]::ClearRibbon($ru, 1200, 1660, $top, $bottom)
-[Art]::Title($ru, ([string]::Join('', [char[]](0x411,0x418,0x422,0x412,0x410,0x20,0x41A,0x420,0x418,0x421,0x422,0x410,0x41B,0x41B,0x41E,0x412))), (Join-Path $root 'main\assets\fonts\Nunito-Black.ttf'), $mid, 657, 60, 500)
-Save-Art ([Art]::Fit($ru, 800, 470)) 'store\cover_ru_800x470.png'
-Save-Art $ru 'promo\gem_vanguard_landscape_ru_1920x1080.png'
+$cover = $wide.Clone([System.Drawing.Rectangle]::new(0, 0, $wide.Width, $wide.Height), [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+[Func[int,int]]$top = { param($x) 621 }
+[Func[int,int]]$bottom = { param($x) 693 }
+[Art]::ClearRibbon($cover, 1200, 1660, $top, $bottom)
+[Art]::Crystals($cover, 1430, 657)
+Save-Art ([Art]::Fit($cover, 800, 470)) 'store\cover_800x470.png'
+$cover.Dispose()
 $icon.Dispose(); $wide.Dispose()

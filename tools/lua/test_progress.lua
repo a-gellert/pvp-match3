@@ -13,7 +13,8 @@ local fights = require "main.modules.fights"
 
 local passed, failed = 0, 0
 local function test(name, fn)
-	quests.time_offset = season.EPOCH + season.FIRST * season.LENGTH + 43200 - os.time()
+	quests.clock = function() return season.EPOCH + season.FIRST * season.LENGTH + 43200 end
+	quests.time_offset = 0
 	progress.load(nil)
 	local ok, err = pcall(fn)
 	if ok then passed = passed + 1 else failed = failed + 1; print("FAIL " .. name .. ": " .. tostring(err)) end
@@ -310,6 +311,112 @@ test("locales: every goal has its text in every language", function()
 		end
 	end
 	i18n.set("en")
+end)
+
+-- Every field of a rich save replaced with every wrong type: the game must start and work.
+test("damaged saves: any field of a wrong type", function()
+	local fight = require "tools.lua.fight"
+	local d = progress.data
+	clear(14); win(1, 1, true); d.onboarding_done, d.commander_lvl, d.gold = true, 60, 9999
+	progress.learn_talent("might"); progress.grant_product("gem_card", "t1"); progress.grant_product("no_ads", "t2")
+	progress.claim_login(); progress.claim_free_chest(); lose(15); progress.fight_started({ mode = "pvp" })
+	progress.survival_start(); progress.survival_step_done(50); progress.pick_relic("iron_skin"); progress.offer_relics()
+	d.stats.trials = 2; d.ach.wins = 1
+	local good = mock.copy(d)
+	local BAD = { "abc", "7", -3, 2.5, 1e300, true, false, { 1 }, { x = "y" }, function() return nil end }
+	local n = 0
+	local function try(path, bad)
+		local raw = mock.copy(good)
+		local t = raw
+		for i = 1, #path - 1 do t = t[path[i]] end
+		if type(bad) == "function" then t[path[#path]] = nil else t[path[#path]] = mock.copy(bad) end
+		local ok, err = pcall(function()
+			progress.season_summary = nil
+			progress.load(raw); progress.settle_abandoned(); progress.tick_day(); progress.badges(); progress.rating()
+			progress.pass_state(); progress.pass_claimable(); progress.gem_card_days(); progress.claim_fund(); progress.claim_road()
+			for i = 1, 3 do progress.claim_quest(i); progress.claim_weekly(i); progress.buy_deal(i) end
+			progress.claim_free_deal(); progress.claim_ad_diamonds(); progress.buy_gold_chest(); progress.open_chest(1); progress.claim_star_chest()
+			for _, a in ipairs(goals.ACHIEVEMENTS) do progress.claim_achievement(a.id) end
+			progress.can_learn_talent(); progress.trial_streak(); progress.relics_offered(); progress.claim_pass_all(); progress.weaken(15)
+			for _, f in ipairs({ fights.campaign(progress.data.max_stage_unlocked), fights.pvp(3), fights.trial(), fights.abyss(), fights.survival(5) }) do
+				require("main.modules.battle").new(fights.battle_opts(f, 7))
+			end
+			win(math.min(60, progress.data.max_stage_unlocked)); progress.upgrade_card(progress.data.slots.red); progress.survival_start(true)
+		end)
+		n = n + 1
+		assert(ok, table.concat(path, ".") .. " = " .. tostring(bad) .. ": " .. tostring(err))
+	end
+	local function walk(t, path)
+		for k, v in pairs(t) do
+			local p = { unpack(path) }; p[#p + 1] = k
+			if #p > 1 or (k ~= "cards" and k ~= "slots") then for _, bad in ipairs(BAD) do try(p, bad) end end
+			if type(v) == "table" then walk(v, p) end
+		end
+	end
+	walk(good, {})
+	assert(n > 2000, n)
+end)
+
+test("a good save passes the repair unchanged", function()
+	clear(8); progress.survival_start(); progress.survival_step_done(70); progress.offer_relics(); progress.claim_login()
+	progress.grant_product("fund", "t"); progress.data.lang = "de"; progress.data.cards.red_militia.new = true
+	local function same(a, b, path)
+		eq(type(a), type(b), path)
+		if type(a) ~= "table" then eq(a, b, path); return end
+		for k, v in pairs(a) do same(v, b[k], path .. "." .. tostring(k)) end
+		for k in pairs(b) do assert(a[k] ~= nil, path .. "." .. tostring(k) .. " appeared") end
+	end
+	local before = mock.copy(progress.data)
+	progress.load(mock.copy(progress.data))
+	same(before, progress.data, "save")
+end)
+
+test("gauntlet: a reload neither heals nor skips the relic", function()
+	progress.data.onboarding_done = true
+	progress.survival_start()
+	local full = progress.data.survival.hp
+	progress.survival_damage(full - 60); progress.survival_damage(full - 10); progress.survival_damage(0)
+	progress.load(mock.copy(progress.data))
+	eq(progress.data.survival.hp, full - 60); eq(progress.survival_active(), true)
+	progress.survival_step_done(full - 60); progress.offer_relics()
+	local offered = table.concat(progress.relics_offered(), ",")
+	days(0.01); progress.load(mock.copy(progress.data))
+	eq(table.concat(progress.relics_offered(), ","), offered)
+	progress.pick_relic(progress.relics_offered()[1]); eq(progress.relics_offered(), nil); eq(#progress.survival_relic_ids(), 1)
+end)
+
+test("a won arena fight is not settled as a defeat", function()
+	progress.data.prestige = 100
+	progress.fight_started({ mode = "pvp" })
+	progress.apply_battle_result({ won = true, is_pvp = true, gold = 10, stats = {} })
+	progress.load(mock.copy(progress.data))
+	eq(progress.settle_abandoned(), nil); eq(progress.data.prestige, 100 + config.PVP_PRESTIGE_WIN)
+end)
+
+test("quests: a day and a week of play move every goal of the pools", function()
+	local fight = require "tools.lua.fight"
+	local got = {}
+	local event = progress.event
+	progress.event = function(stat, n) if (n or 0) > 0 then got[stat] = (got[stat] or 0) + n end; event(stat, n) end
+	local ok, err = pcall(function()
+		local d = progress.data
+		clear(7); d.onboarding_done, d.commander_lvl, d.gold = true, 30, 5000
+		for i = 1, 14 do
+			local f = i == 1 and fights.trial() or i < 5 and fights.pvp(i) or fights.campaign(3 + i % 5)
+			local s, won = fight.play(fights.battle_opts(f, i * 77))
+			s.stats.boosters = 1
+			progress.apply_battle_result(fights.result(f, s, won))
+
+		end
+		progress.survival_start()
+		progress.apply_battle_result({ won = true, is_survival = true, gold = 1, stats = {} })
+		progress.open_chest(1); d.cards.red_militia.count = 9; assert(progress.upgrade_card("red_militia"))
+	end)
+	progress.event = event
+	assert(ok, err)
+	for _, q in ipairs(quests.POOL) do assert((got[q.stat] or 0) > 0, "daily " .. q.id .. " never moves") end
+	for _, q in ipairs(goals.WEEKLY) do assert((got[q.stat] or 0) > 0, "weekly " .. q.id .. " never moves") end
+	assert(got.combos >= 12, "big blasts in 14 fights: " .. got.combos)
 end)
 
 print(string.format("test_progress: %d passed, %d failed", passed, failed))

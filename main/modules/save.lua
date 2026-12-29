@@ -3,7 +3,9 @@
 --     cloud, otherwise a new profile would wipe the real one;
 --   * the newer of the two copies wins (data.rev grows with every save), a copy of another account is ignored;
 --   * writes are batched: the device at most once a second, the cloud once in 5 seconds (portal limits),
---     flush() writes at once - fight results, purchases, a hidden tab.
+--     flush() writes at once - fight results, purchases, a hidden tab;
+--   * when_stored() waits for the cloud to confirm what is in the save now: only then is a purchase consumed.
+--     On Yandex the answer means "on the server" because tools/patch_bundle.js makes Bridge send with flush.
 local bridge = require "main.modules.bridge"
 
 local M = {}
@@ -17,7 +19,7 @@ local READ_TIMEOUT = 8
 local st
 
 local function reset()
-	st = { data = nil, local_dirty = false, cloud_dirty = false, t_local = LOCAL_GAP, t_cloud = CLOUD_GAP, blocked = false, owner = "" }
+	st = { data = nil, local_dirty = false, cloud_dirty = false, t_local = LOCAL_GAP, t_cloud = CLOUD_GAP, blocked = false, owner = "", waiting = {} }
 end
 reset()
 M._reset = reset
@@ -38,7 +40,17 @@ end
 local function write_cloud()
 	if st.blocked or not bridge.get() then return end
 	st.cloud_dirty, st.t_cloud = false, 0
-	bridge.call("storage", "set", { [M.KEY] = st.data }, function() end, function() st.cloud_dirty = true end)
+	local rev = tonumber(st.data.rev) or 0
+	local ok = bridge.call("storage", "set", { [M.KEY] = st.data }, function()
+		local still, ready = {}, {}
+		for _, w in ipairs(st.waiting) do
+			local list = w.rev <= rev and ready or still
+			list[#list + 1] = w
+		end
+		st.waiting = still
+		for _, w in ipairs(ready) do w.fn() end
+	end, function() st.cloud_dirty = true end)
+	if not ok then st.cloud_dirty = true end
 end
 
 function M.is_blocked() return st.blocked end
@@ -59,6 +71,15 @@ function M.flush()
 	if not st.data then return end
 	if st.local_dirty then write_local() end
 	if st.cloud_dirty then write_cloud() end
+end
+
+-- fn runs once, after the cloud has accepted the current save (a failed write is repeated by update()).
+-- No answer before the page is closed: fn never runs.
+function M.when_stored(fn)
+	if not st.data then return end
+	st.waiting[#st.waiting + 1] = { rev = tonumber(st.data.rev) or 0, fn = fn }
+	st.local_dirty, st.cloud_dirty = true, true
+	M.flush()
 end
 
 -- Which copy to play with. cloud, mine: progress tables or nil.
